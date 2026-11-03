@@ -47,7 +47,7 @@ wheels:
 dist:
 	@mkdir -p dist
 	@date -u +%Y%m%dT%H%M%SZ > BUILD
-	tar --owner=0 --group=0 --mode='u+rwX,go+rX,go-w' --exclude='.env' --exclude='.env.*' --exclude='*.log' --exclude="$$(basename $$(pwd))/deploy/asterisk-src" --exclude='.git' --exclude='.venv' --exclude='node_modules' --exclude="$$(basename $$(pwd))/dist" --exclude='__pycache__' \
+	tar --owner=0 --group=0 --mode='u+rwX,go+rX,go-w' --exclude='.env' --exclude='.env.*' --exclude='*.log' --exclude='*/updates' --exclude="$$(basename $$(pwd))/deploy/asterisk-src" --exclude='.git' --exclude='.venv' --exclude='node_modules' --exclude="$$(basename $$(pwd))/dist" --exclude='__pycache__' \
 	    --exclude='tests_e2e/out' --exclude='.pytest_cache' --exclude='.ruff_cache' --exclude='*.egg-info' \
 	    -czf dist/NodusPBX.tar.gz -C .. $$(basename $$(pwd))
 	@echo "dist/NodusPBX.tar.gz"
@@ -58,7 +58,7 @@ dist:
 dist-lite:
 	@mkdir -p dist
 	@date -u +%Y%m%dT%H%M%SZ > BUILD
-	tar --owner=0 --group=0 --mode='u+rwX,go+rX,go-w' --exclude='.env' --exclude='.env.*' --exclude='*.log' --exclude="$$(basename $$(pwd))/deploy/asterisk-src" --exclude='.git' --exclude='.venv' --exclude='node_modules' --exclude="$$(basename $$(pwd))/dist" --exclude='__pycache__' \
+	tar --owner=0 --group=0 --mode='u+rwX,go+rX,go-w' --exclude='.env' --exclude='.env.*' --exclude='*.log' --exclude='*/updates' --exclude="$$(basename $$(pwd))/deploy/asterisk-src" --exclude='.git' --exclude='.venv' --exclude='node_modules' --exclude="$$(basename $$(pwd))/dist" --exclude='__pycache__' \
 	    --exclude='tests_e2e/out' --exclude='.pytest_cache' --exclude='.ruff_cache' --exclude='*.egg-info' \
 	    --exclude='deploy/wheels/vosk-*' --exclude='deploy/wheels/psycopg_binary-*' --exclude='deploy/wheels/cryptography-*' \
 	    --exclude='deploy/wheels/sqlalchemy-*' --exclude='deploy/wheels/pydantic_core-*' \
@@ -68,7 +68,7 @@ dist-lite:
 dist-full:
 	@mkdir -p dist
 	@date -u +%Y%m%dT%H%M%SZ > BUILD
-	tar --owner=0 --group=0 --mode='u+rwX,go+rX,go-w' --exclude='.env' --exclude='.env.*' --exclude='*.log' --exclude='.git' --exclude='.venv' --exclude='node_modules' --exclude="$$(basename $$(pwd))/dist" --exclude='__pycache__' \
+	tar --owner=0 --group=0 --mode='u+rwX,go+rX,go-w' --exclude='.env' --exclude='.env.*' --exclude='*.log' --exclude='*/updates' --exclude='.git' --exclude='.venv' --exclude='node_modules' --exclude="$$(basename $$(pwd))/dist" --exclude='__pycache__' \
 	    --exclude='tests_e2e/out' --exclude='.pytest_cache' --exclude='.ruff_cache' --exclude='*.egg-info' \
 	    -czf dist/NodusPBX-full.tar.gz -C .. $$(basename $$(pwd))
 	@echo "dist/NodusPBX-full.tar.gz"

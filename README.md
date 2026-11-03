@@ -2,7 +2,7 @@
 
 Текущий выпуск: **0066 — подключение и обслуживание телефонов, общий поиск**.
 
-Готовый архив для загрузки через портал находится в [GitHub Releases](https://github.com/TiberiumX22X/NodusPBX/releases). Внутри уже собран веб и включены Python-зависимости. Загрузка на станцию: «Обслуживание → Обновление».
+Готовый архив для загрузки через портал: [скачать NodusPBX.tar.gz](https://github.com/TiberiumX22X/NodusPBX/raw/refs/heads/main/updates/NodusPBX.tar.gz). [Контрольная сумма](updates/NodusPBX.tar.gz.sha256) и [протокол проверки](updates/CHECKS.md) лежат рядом. Внутри уже собран веб и включены Python-зависимости. Загрузка на станцию: «Обслуживание → Обновление».
 
 - [Инструкция по новым функциям](docs/PHONE-WORKSPACE.md).
 - [Протокол проверки выпуска](docs/navigation/PHONE_WORKSPACE_FINAL_CHECK.md).
