@@ -1,0 +1,16 @@
+[Unit]
+Description=NodusPBX: при загрузке запуск резервным, если сосед уже главный
+Documentation=file:@PREFIX@/app/docs/HA.md
+After=network-online.target
+Wants=network-online.target
+Before=postgresql.service
+ConditionPathExists=@ETC@/ha.conf
+
+[Service]
+Type=oneshot
+ExecStart=@PREFIX@/nodus-ha boot-check
+TimeoutStartSec=45
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

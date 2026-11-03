@@ -1,0 +1,28 @@
+[Unit]
+Description=NodusPBX: служба AGI для Asterisk
+After=network.target postgresql.service
+Wants=postgresql.service
+Before=asterisk.service
+
+[Service]
+Type=simple
+User=nodus
+Group=nodus
+EnvironmentFile=@ETC@/nodus.env
+Environment=NODUS_ENV_FILE=@ETC@/nodus.env
+WorkingDirectory=@PREFIX@/app
+ExecStart=@PREFIX@/venv/bin/python -m nodus.cli agi-server
+Restart=on-failure
+# потолок памяти: при утечке перезапустится одна служба, а не вся станция
+MemoryHigh=40%
+MemoryMax=50%
+RestartSec=2
+NoNewPrivileges=true
+ProtectSystem=full
+# файл блокировок SIP (pjsip_bans.conf) служба обновляет на месте
+ReadWritePaths=-/etc/asterisk
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

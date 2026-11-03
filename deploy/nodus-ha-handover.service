@@ -1,0 +1,15 @@
+[Unit]
+Description=NodusPBX: метка штатной остановки главного узла (резерв берёт работу без ожидания)
+ConditionPathExists=@ETC@/ha.conf
+After=postgresql.service keepalived.service network.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+# при остановке сервера служба останавливается раньше keepalived и PostgreSQL
+ExecStop=-@PREFIX@/nodus-ha handover --if-shutting-down
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

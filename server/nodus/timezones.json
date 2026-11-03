@@ -1,0 +1,261 @@
+[
+ {
+  "id": "Europe/Kaliningrad",
+  "city": "Калининград",
+  "offset": 2,
+  "posix": "EET-2",
+  "group": "ru"
+ },
+ {
+  "id": "Europe/Moscow",
+  "city": "Москва, Санкт-Петербург",
+  "offset": 3,
+  "posix": "MSK-3",
+  "group": "ru"
+ },
+ {
+  "id": "Europe/Simferopol",
+  "city": "Симферополь (Крым)",
+  "offset": 3,
+  "posix": "MSK-3",
+  "group": "ru"
+ },
+ {
+  "id": "Europe/Kirov",
+  "city": "Киров",
+  "offset": 3,
+  "posix": "MSK-3",
+  "group": "ru"
+ },
+ {
+  "id": "Europe/Volgograd",
+  "city": "Волгоград",
+  "offset": 3,
+  "posix": "MSK-3",
+  "group": "ru"
+ },
+ {
+  "id": "Europe/Minsk",
+  "city": "Минск",
+  "offset": 3,
+  "posix": "MSK-3",
+  "group": "other"
+ },
+ {
+  "id": "Europe/Astrakhan",
+  "city": "Астрахань",
+  "offset": 4,
+  "posix": "ASTT-4",
+  "group": "ru"
+ },
+ {
+  "id": "Europe/Samara",
+  "city": "Самара, Ижевск",
+  "offset": 4,
+  "posix": "SAMT-4",
+  "group": "ru"
+ },
+ {
+  "id": "Europe/Saratov",
+  "city": "Саратов",
+  "offset": 4,
+  "posix": "SRTT-4",
+  "group": "ru"
+ },
+ {
+  "id": "Europe/Ulyanovsk",
+  "city": "Ульяновск",
+  "offset": 4,
+  "posix": "ULYT-4",
+  "group": "ru"
+ },
+ {
+  "id": "Asia/Yekaterinburg",
+  "city": "Екатеринбург, Уфа, Салават",
+  "offset": 5,
+  "posix": "YEKT-5",
+  "group": "ru"
+ },
+ {
+  "id": "Asia/Omsk",
+  "city": "Омск",
+  "offset": 6,
+  "posix": "OMST-6",
+  "group": "ru"
+ },
+ {
+  "id": "Asia/Krasnoyarsk",
+  "city": "Красноярск, Новосибирск",
+  "offset": 7,
+  "posix": "KRAT-7",
+  "group": "ru"
+ },
+ {
+  "id": "Asia/Novosibirsk",
+  "city": "Новосибирск",
+  "offset": 7,
+  "posix": "NOVT-7",
+  "group": "ru"
+ },
+ {
+  "id": "Asia/Barnaul",
+  "city": "Барнаул",
+  "offset": 7,
+  "posix": "BART-7",
+  "group": "ru"
+ },
+ {
+  "id": "Asia/Tomsk",
+  "city": "Томск",
+  "offset": 7,
+  "posix": "TOMT-7",
+  "group": "ru"
+ },
+ {
+  "id": "Asia/Novokuznetsk",
+  "city": "Новокузнецк",
+  "offset": 7,
+  "posix": "NVKT-7",
+  "group": "ru"
+ },
+ {
+  "id": "Asia/Irkutsk",
+  "city": "Иркутск",
+  "offset": 8,
+  "posix": "IRKT-8",
+  "group": "ru"
+ },
+ {
+  "id": "Asia/Chita",
+  "city": "Чита",
+  "offset": 9,
+  "posix": "YAKT-9",
+  "group": "ru"
+ },
+ {
+  "id": "Asia/Yakutsk",
+  "city": "Якутск",
+  "offset": 9,
+  "posix": "YAKT-9",
+  "group": "ru"
+ },
+ {
+  "id": "Asia/Khandyga",
+  "city": "Хандыга",
+  "offset": 9,
+  "posix": "YAKT-9",
+  "group": "ru"
+ },
+ {
+  "id": "Asia/Vladivostok",
+  "city": "Владивосток",
+  "offset": 10,
+  "posix": "VLAT-10",
+  "group": "ru"
+ },
+ {
+  "id": "Asia/Ust-Nera",
+  "city": "Усть-Нера",
+  "offset": 10,
+  "posix": "VLAT-10",
+  "group": "ru"
+ },
+ {
+  "id": "Asia/Magadan",
+  "city": "Магадан",
+  "offset": 11,
+  "posix": "MAGT-11",
+  "group": "ru"
+ },
+ {
+  "id": "Asia/Sakhalin",
+  "city": "Южно-Сахалинск",
+  "offset": 11,
+  "posix": "SAKT-11",
+  "group": "ru"
+ },
+ {
+  "id": "Asia/Srednekolymsk",
+  "city": "Среднеколымск",
+  "offset": 11,
+  "posix": "SRET-11",
+  "group": "ru"
+ },
+ {
+  "id": "Asia/Kamchatka",
+  "city": "Камчатка",
+  "offset": 12,
+  "posix": "PETT-12",
+  "group": "ru"
+ },
+ {
+  "id": "Asia/Anadyr",
+  "city": "Анадырь",
+  "offset": 12,
+  "posix": "ANAT-12",
+  "group": "ru"
+ },
+ {
+  "id": "Asia/Baku",
+  "city": "Баку",
+  "offset": 4,
+  "posix": "AZT-4",
+  "group": "other"
+ },
+ {
+  "id": "Asia/Yerevan",
+  "city": "Ереван",
+  "offset": 4,
+  "posix": "AMT-4",
+  "group": "other"
+ },
+ {
+  "id": "Asia/Tbilisi",
+  "city": "Тбилиси",
+  "offset": 4,
+  "posix": "GET-4",
+  "group": "other"
+ },
+ {
+  "id": "Asia/Dubai",
+  "city": "Дубай",
+  "offset": 4,
+  "posix": "GST-4",
+  "group": "other"
+ },
+ {
+  "id": "Asia/Tashkent",
+  "city": "Ташкент",
+  "offset": 5,
+  "posix": "UZT-5",
+  "group": "other"
+ },
+ {
+  "id": "Asia/Almaty",
+  "city": "Алматы",
+  "offset": 5,
+  "posix": "ALMT-5",
+  "group": "other"
+ },
+ {
+  "id": "Asia/Bishkek",
+  "city": "Бишкек",
+  "offset": 6,
+  "posix": "KGT-6",
+  "group": "other"
+ },
+ {
+  "id": "Europe/Istanbul",
+  "city": "Стамбул",
+  "offset": 3,
+  "posix": "TRT-3",
+  "group": "other"
+ },
+ {
+  "id": "UTC",
+  "city": "Всемирное время",
+  "offset": 0,
+  "posix": "UTC0",
+  "group": "other"
+ }
+]

@@ -1,0 +1,9 @@
+[Unit]
+Description=NodusPBX: запрос на применение сетевых настроек из портала
+
+[Path]
+PathExists=/var/lib/nodus-apply/request
+Unit=nodus-apply.service
+
+[Install]
+WantedBy=multi-user.target

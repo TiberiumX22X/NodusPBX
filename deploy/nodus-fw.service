@@ -1,0 +1,17 @@
+[Unit]
+Description=NodusPBX: сетевая защита (nftables) при запуске сервера
+Before=network-pre.target
+Wants=network-pre.target
+DefaultDependencies=no
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=@PREFIX@/venv/bin/python -m nodus.fw_apply boot
+Environment=PYTHONPATH=@PREFIX@/app/server
+Environment=NODUS_ENV_FILE=@ETC@/nodus.env
+Environment=NODUS_FW_DIR=@ETC@
+
+[Install]
+WantedBy=sysinit.target

@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nodus"
+version = "0.0.1"
+description = "NodusPBX: сервер управления АТС"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "websockets>=12",  # живая лента /api/ws; без неё uvicorn отвечает на неё 404
+    "sqlalchemy>=2.0",
+    "alembic>=1.13",
+    "psycopg[binary]>=3.2",
+    "argon2-cffi>=23.1",
+    "pyotp>=2.9",
+    "cryptography>=42",
+    "jinja2>=3.1",
+    "ldap3>=2.9",  # справочник из Active Directory / LDAP
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "httpx2", "ruff>=0.6"]
+e2e = ["playwright>=1.45"]  # версия должна подходить к установленному Chromium
+
+[tool.setuptools.packages.find]
+include = ["nodus*"]
+
+[tool.setuptools.package-data]
+nodus = ["timezones.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "S105", "S106", "E501"]
+"nodus/report_service.py" = ["E501"]
+"nodus/ha.py" = ["E501"]
+"nodus/backup_service.py" = ["E501"]
+"nodus/cli.py" = ["E501"]
+"nodus/recsync.py" = ["E501"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends"]

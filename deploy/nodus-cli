@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Служебные команды NodusPBX с окружением службы: nodus-cli create-admin <логин> и др.
+set -euo pipefail
+set -a
+. "@ETC@/nodus.env"
+set +a
+export NODUS_ENV_FILE="@ETC@/nodus.env"
+if [ "${1:-}" = "apply-network" ]; then
+  # Применить сетевые настройки (Настройки → Сеть) к Asterisk: пересобрать конфигурацию и перезапустить.
+  # Разговоры на этом узле прервутся. На двух узлах команду выполняют на каждом по очереди.
+  [ "$(id -u)" -eq 0 ] || { echo "нужен root" >&2; exit 1; }
+  bash "@PREFIX@/app/deploy/asterisk-setup.sh" --env "@ETC@/nodus.env"
+  systemctl restart asterisk.service
+  echo "Сетевые настройки применены"
+  exit 0
+fi
+exec "@PREFIX@/venv/bin/python" -m nodus.cli "$@"

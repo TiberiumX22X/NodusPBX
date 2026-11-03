@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Управление двумя узлами (только root): nodus-ha status | init | prepare | make-standby | switchover ...
+set -euo pipefail
+[ "$(id -u)" -eq 0 ] || { echo "ОШИБКА: запускать от root" >&2; exit 1; }
+export NODUS_HA_TPL="@PREFIX@/app/deploy/ha/keepalived.conf.tpl"
+exec "@PREFIX@/venv/bin/python" -m nodus.ha "$@"

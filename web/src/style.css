@@ -1,0 +1,170 @@
+:root {
+  --bg: #f7fafa; --surface: #ffffff; --text: #22343a; --head: #17414a;
+  --primary: #1f7380; --on-primary: #ffffff; --ok: #23794a; --err: #c23a3a;
+  --amber: #e6a23c; --border: #d6e3e5; --muted: #546a70; --soft: #e3f1f3;
+  --warn-bg: #fdf3de; --warn-fg: #6b4608;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1f23; --surface: #162a30; --text: #e6f0f1; --head: #e6f0f1;
+    --primary: #4cc1d1; --on-primary: #0f1f23; --ok: #4caf7a; --err: #e5605f;
+    --amber: #f0b35a; --border: #2a444b; --muted: #9db5ba; --soft: #1c3b42;
+    --warn-bg: #3b3016; --warn-fg: #f0d49a;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font-family: "IBM Plex Sans", sans-serif; font-size: 15px; }
+h1 { margin: 0; font-size: 24px; font-weight: 600; color: var(--head); }
+h2 { margin: 0; font-size: 18px; font-weight: 600; color: var(--head); }
+.mono { font-family: "IBM Plex Mono", monospace; }
+.muted { color: var(--muted); }
+button, input, select { font: inherit; }
+input, select { min-height: 44px; padding: 0 12px; border: 1px solid var(--border);
+  border-radius: 8px; background: var(--bg); color: var(--text); }
+button { min-height: 44px; padding: 0 18px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--border); background: transparent; color: var(--text); }
+a.btn, label.btn { display: inline-flex; align-items: center; min-height: 44px; padding: 0 18px; border-radius: 8px;
+  border: 1px solid var(--border); background: transparent; color: var(--text); text-decoration: none; cursor: pointer; }
+a.btn.mini, label.btn.mini { min-height: 36px; padding: 0 12px; font-size: 13px; }
+button.primary { background: var(--primary); border-color: var(--primary);
+  color: var(--on-primary); font-weight: 600; }
+button.danger { color: var(--err); border-color: var(--err); }
+button.danger:disabled { opacity: 0.7; }
+button:disabled { opacity: 0.5; cursor: default; }
+:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
+.alert { display: flex; gap: 8px; align-items: center; padding: 10px 12px; border-radius: 8px;
+  background: var(--warn-bg); color: var(--warn-fg); font-size: 14px; }
+.ok-note { padding: 10px 12px; border-radius: 8px; background: var(--soft);
+  color: var(--primary); font-size: 14px; font-weight: 600; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th { text-align: left; color: var(--muted); font-size: 12px; font-weight: 500;
+  padding: 12px 16px; background: var(--bg); }
+td { padding: 12px 16px; border-top: 1px solid var(--border); vertical-align: middle; }
+.scroll { overflow-x: auto; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; }
+.pill { padding: 3px 10px; border-radius: 12px; background: var(--soft); color: var(--primary);
+  font-size: 13px; font-weight: 500; white-space: nowrap; display: inline-block; }
+label.field { display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+/* Группа переключателей: одна колонка, кружок слева, подпись и пояснение справа */
+fieldset.grp { border: 1px solid var(--border); border-radius: 8px; padding: 12px 16px; margin: 0;
+  display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+fieldset.grp legend { padding: 0 6px; font-size: 14px; color: var(--muted); }
+label.radio { display: flex; flex-direction: row; gap: 12px; align-items: flex-start; font-size: 14px; cursor: pointer; }
+label.radio input { flex: none; width: 18px; height: 18px; min-height: 0; margin: 2px 0 0; }
+label.radio > span { display: flex; flex-direction: column; gap: 2px; }
+
+/* Панель настроек (образец — «Политика паролей»): карточка с отступом 20, блоки через 16,
+   строка «подпись слева, поле справа». Ширина одна на все панели. */
+.panel { padding: 20px; display: flex; flex-direction: column; gap: 16px; }
+.setting-line { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: flex-start; }
+.setting-inp { display: inline-flex; align-items: center; gap: 8px; }
+/* Строка «подпись слева — поле справа»: две колонки одной ширины на всех панелях, поля строго друг под другом */
+label.setting-line, .setting-line.kv { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 8px 24px; align-items: center; }
+label.setting-line > select, label.setting-line > input:not([type="checkbox"]), label.setting-line > .setting-inp { width: 100%; min-width: 0; }
+label.setting-line > .setting-inp input { flex: none; width: 110px; text-align: right; }
+label.setting-line > input.num { width: 120px; text-align: right; }
+.setting-line.kv > code { word-break: break-all; }
+/* Строка фильтров отчёта: подписи над полями, поля и кнопки по нижней линии, перенос влево */
+.filters { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: flex-end; justify-content: flex-start; }
+.filters > label.field { width: auto; }
+.filters input, .filters select { max-width: 100%; }
+/* Карточка фильтров (журнал звонков, записи, расшифровки): отступ, строки сверху вниз, всё от левого края */
+.card.filters { padding: 16px; flex-direction: column; align-items: stretch; gap: 12px; }
+.filters .row { align-items: flex-end; gap: 12px; }
+/* Список прав галочками: кружок/квадрат слева, подпись справа, одна колонка */
+.checks { display: flex; flex-direction: column; gap: 12px; }
+label.check { display: flex; flex-direction: row; gap: 12px; align-items: center; font-size: 14px; cursor: pointer; }
+label.check input { flex: none; width: 18px; height: 18px; min-height: 0; margin: 0; }
+/* Карточка-раздел с содержимым: тот же отступ и ритм, что у панели настроек */
+.card.pad { padding: 20px; display: flex; flex-direction: column; gap: 16px; }
+.card.pad > p, .card.panel > p { margin: 0; }
+.card.pad > button, .card.panel > button { align-self: flex-start; }  /* одиночная кнопка не растягивается на всю карточку */  /* расстояние между блоками задаёт gap, а не поля абзацев */
+/* Подпись с пояснением под ней (строки настроек и панелей): две строки, а не слитный текст */
+.lbl { display: flex; flex-direction: column; gap: 2px; }
+.hint { font-size: 13px; }
+/* Плитки состояния: число крупно, под ним пояснение; ряд переносится по ширине */
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
+.card.stat { padding: 16px; display: flex; flex-direction: column; gap: 4px; }
+.card.stat .n { font-size: 22px; font-weight: 600; color: var(--head); }
+/* Строка из заголовка/значений/кнопок внутри карточки */
+.line { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.line.end { align-items: flex-end; }
+.grow { flex: 1; }
+
+.head { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between; }
+.head .sub { font-size: 14px; margin-top: 4px; }
+.head > .end, .bar > .end, .row > .end, .pager > .end { margin-left: auto; }  /* кнопки страницы прижаты вправо, даже когда заголовок скрыт во вкладке */
+.tabs { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-start; align-items: center; }
+.tab { white-space: nowrap; }
+.tab { border-radius: 22px; padding: 0 18px; background: var(--surface); }
+.tab.on { background: var(--primary); border-color: var(--primary); color: var(--on-primary); font-weight: 600; }
+.bar { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-start; align-items: center; }
+/* Строка «пояснение слева — кнопка создания справа» над таблицей вкладки */
+div.bar.spread { justify-content: space-between; align-items: center; }
+.small { font-size: 13px; }
+.nowrap { white-space: nowrap; }
+.dlg { border: 1px solid var(--border); border-radius: 12px; background: var(--surface);
+  color: var(--text); padding: 24px; width: min(460px, 92vw); }
+.dlg::backdrop { background: rgba(0, 0, 0, 0.45); }
+.form { display: flex; flex-direction: column; gap: 16px; }
+/* Строки полей и кнопок идут от левого края; вправо уходят только кнопки внизу окна */
+.row { display: flex; gap: 8px; justify-content: flex-start; flex-wrap: wrap; }
+.dlg .form > .row:last-child { justify-content: flex-end; }
+.mini { min-height: 36px; padding: 0 12px; font-size: 13px; }
+.section { display: flex; flex-direction: column; gap: 12px; }
+.pad { padding: 16px; }
+
+@media (max-width: 720px) {
+  label.setting-line, .setting-line.kv { grid-template-columns: minmax(0, 1fr); }
+  .mini, a.btn.mini { min-height: 44px; }
+  .dlg { padding: 16px; }
+
+  /* Таблицы — карточками: название столбца слева, значение справа */
+  table:not(.keep-table), table:not(.keep-table) tbody { display: block; }
+  table:not(.keep-table) thead { display: none; }
+  table:not(.keep-table) tr { display: block; padding: 8px 0; border-top: 1px solid var(--border); }
+  table:not(.keep-table) td { display: flex; justify-content: space-between; align-items: center;
+    gap: 12px; padding: 6px 16px; border-top: 0; text-align: right; word-break: break-word; }
+  table:not(.keep-table) td[data-label]::before { content: attr(data-label); color: var(--muted);
+    font-size: 12px; text-align: left; flex: 0 0 38%; }
+  table:not(.keep-table) td[colspan] { display: block; text-align: left; }
+  table:not(.keep-table) td.actions { justify-content: flex-end; flex-wrap: wrap; }
+}
+
+/* Выбор файла: один вид везде — от левого края, как остальные поля; кнопка и название внутри */
+input[type="file"] { display: block; width: fit-content; min-width: min(100%, 300px); max-width: 100%;
+  align-self: flex-start; margin: 0; min-height: 44px; padding: 6px 10px; box-sizing: border-box;
+  border: 1px dashed var(--border); border-radius: 8px; background: var(--bg); color: var(--muted);
+  font: inherit; font-size: 14px; text-align: center; cursor: pointer; }
+input[type="file"][hidden] { display: none; }  /* иначе правило display:block выше показывает «скрытый» выбор файла */
+input[type="file"]:disabled { opacity: 0.6; cursor: not-allowed; }
+input[type="file"]::file-selector-button { min-height: 32px; margin-right: 12px; padding: 0 16px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text);
+  font: inherit; font-size: 14px; cursor: pointer; }
+input[type="file"]:hover::file-selector-button { border-color: var(--primary); color: var(--primary); }
+
+/* Вкладка внутри раздела с вкладками: заголовок страницы уже показан сверху, второй не нужен */
+.embedded { display: flex; flex-direction: column; gap: 16px; }
+.embedded > .head > div:first-child { display: none; }
+.embedded > .head { justify-content: flex-start; }
+nav.tabs a.tab { display: inline-flex; align-items: center; }
+.embedded > .head:has(> div:only-child) { display: none; }
+.card.scroll > h2 { padding: 16px 16px 4px; }
+
+/* Длинное содержимое ячейки переносится, а не обрезается справа */
+td.wrap { white-space: normal; word-break: break-word; overflow-wrap: anywhere; }
+/* «На странице» в строке под таблицей: подпись и список в одну линию, у правого края */
+label.per { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; }
+label.per select { width: auto; min-height: 36px; }
+/* Неактивная кнопка «опасного» действия остаётся читаемой */
+button.primary.danger { background: var(--err); border-color: var(--err); color: #fff; }
+
+/* Общий широкий диалог и компактные пояснения для составных форм. */
+.dlg.wide { width: min(900px, 94vw); max-height: 92vh; overflow-y: auto; }
+.form > p, .panel p { margin: 0; }
+.setting-line.kv > div { min-width: 0; }
+.setting-line.kv > div > input, .setting-line.kv > div > select { width: 100%; min-width: 0; }

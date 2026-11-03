@@ -1,0 +1,12 @@
+[Unit]
+Description=NodusPBX: неподтверждённое переключение версии Asterisk после перезагрузки
+After=network.target postgresql.service asterisk.service
+
+[Service]
+Type=oneshot
+ExecStart=@PREFIX@/venv/bin/python -m nodus.ast_switch boot
+Environment=PYTHONPATH=@PREFIX@/app/server
+Environment=NODUS_ENV_FILE=@ETC@/nodus.env
+
+[Install]
+WantedBy=multi-user.target

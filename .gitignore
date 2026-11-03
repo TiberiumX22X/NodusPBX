@@ -1,0 +1,15 @@
+.venv/
+dist/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+.env
+tests_e2e/out/
+BUILD
+
+# Local development outputs and environment values
+node_modules/
+*.log
+.env.*
+!.env.example

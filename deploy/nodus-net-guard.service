@@ -1,0 +1,13 @@
+[Unit]
+Description=NodusPBX: откат неподтверждённой смены сетевых настроек после перезагрузки
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=@PREFIX@/venv/bin/python -m nodus.os_apply guard
+Environment=PYTHONPATH=@PREFIX@/app/server
+Environment=NODUS_ENV_FILE=@ETC@/nodus.env
+
+[Install]
+WantedBy=multi-user.target

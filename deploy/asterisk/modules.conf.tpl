@@ -1,0 +1,16 @@
+[modules]
+autoload=yes
+noload=chan_sip.so
+noload=chan_iax2.so
+noload=chan_skinny.so
+noload=chan_mgcp.so
+noload=chan_unistim.so
+noload=chan_alsa.so
+noload=chan_console.so
+noload=chan_oss.so
+noload=cdr_odbc.so
+noload=cdr_adaptive_odbc.so
+noload=cel_odbc.so
+noload=cdr_pgsql.so
+noload=cel_pgsql.so
+noload=pbx_dundi.so

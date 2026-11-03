@@ -1,0 +1,6 @@
+[Unit]
+Description=NodusPBX: новый дамп падения Asterisk
+
+[Path]
+PathChanged=/var/lib/nodus-cores/incoming
+Unit=nodus-cores.service

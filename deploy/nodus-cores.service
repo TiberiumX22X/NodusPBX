@@ -1,0 +1,26 @@
+[Unit]
+Description=NodusPBX: разбор дампов падений Asterisk (трассировка, чистка старых)
+
+# Дамп пишет недоверенный процесс (Asterisk), а разбирает его gdb: служба закрыта от сети и системы,
+# ей оставлено только то, что нужно для переноса файла и записи трассировки.
+[Service]
+Type=oneshot
+ExecStart=@PREFIX@/venv/bin/python -m nodus.cores_apply process
+Environment=PYTHONPATH=@PREFIX@/app/server
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=900
+MemoryMax=2G
+CPUQuota=50%
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/nodus-cores
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER
+LockPersonality=yes

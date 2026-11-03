@@ -1,0 +1,31 @@
+[Unit]
+Description=NodusPBX: сервер управления и портал
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=simple
+User=nodus
+Group=nodus
+EnvironmentFile=@ETC@/nodus.env
+EnvironmentFile=-@ETC@/tls/uvicorn.env
+Environment=NODUS_ENV_FILE=@ETC@/nodus.env
+Environment=NODUS_WATCH=1
+WorkingDirectory=@PREFIX@/app
+# сертификат из базы кладётся на диск от root (+), затем портал стартует с HTTPS, если он включён
+ExecStartPre=-+@PREFIX@/venv/bin/python -m nodus.cli tls-sync
+ExecStart=@PREFIX@/venv/bin/uvicorn nodus.main:app --host ${NODUS_HOST} --port ${NODUS_PORT} $NODUS_SSL_ARGS
+Restart=on-failure
+# потолок памяти: при утечке перезапустится одна служба, а не вся станция
+MemoryHigh=40%
+MemoryMax=50%
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=full
+# файл блокировок SIP (pjsip_bans.conf) служба обновляет на месте
+ReadWritePaths=-/etc/asterisk
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

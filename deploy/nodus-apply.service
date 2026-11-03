@@ -1,0 +1,6 @@
+[Unit]
+Description=NodusPBX: применение сетевых настроек (пересборка конфигурации и перезапуск Asterisk)
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash @PREFIX@/app/deploy/root-helper.sh @ETC@ @PREFIX@
