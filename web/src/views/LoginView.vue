@@ -10,6 +10,24 @@
       </label>
       <div v-if="error" role="alert" class="alert">{{ error }}</div>
       <button title="Проверить логин и пароль и перейти к вводу кода" class="primary" :disabled="busy">Войти</button>
+      <button title="Восстановить доступ по одноразовому коду администратора" type="button" :disabled="busy" @click="openRecovery">Забыли пароль?</button>
+      <p v-if="notice" role="status" class="hint">{{ notice }}</p>
+    </form>
+
+    <form v-else-if="step === 'recovery'" class="form" @submit.prevent="recoverPassword">
+      <h2 class="title">Восстановление пароля</h2>
+      <p class="muted hint">Получите у администратора одноразовый код. Он действует 15 минут. Затем задайте новый пароль.</p>
+      <label class="field">Логин<input title="Логин пользователя, которому выдан код" v-model="loginName" autocomplete="username" required maxlength="64" /></label>
+      <label class="field">Код восстановления<input title="Одноразовый код восстановления от администратора" v-model="recoveryCode" autocomplete="off" required type="password" maxlength="200" /></label>
+      <label class="field">Новый пароль<input title="Новый пароль для входа в портал" v-model="newPassword" autocomplete="new-password" required type="password" maxlength="1024" /></label>
+      <label class="field">Повторите новый пароль<input title="Повторите новый пароль для проверки" v-model="repeatPassword" autocomplete="new-password" required type="password" maxlength="1024" /></label>
+      <div v-if="error" role="alert" class="alert">{{ error }}</div>
+      <button class="primary" :disabled="busy" title="Установить новый пароль по одноразовому коду">Восстановить пароль</button>
+      <button title="Вернуться к форме входа без восстановления пароля" type="button" :disabled="busy" @click="cancelRecovery">Вернуться ко входу</button>
+      <details class="help muted">
+        <summary>Где получить код?</summary>
+        <p>Администратор выдаёт его в разделе «Пользователи» кнопкой «Код восстановления». Если доступ потерян у единственного администратора, владелец станции может выдать код через SSH: <code>nodus-cli password-recovery ЛОГИН</code>.</p>
+      </details>
     </form>
 
     <form v-else class="form" @submit.prevent="submitCode">
@@ -38,8 +56,34 @@ const password = ref("");
 const code = ref("");
 const error = ref("");
 const busy = ref(false);
+const recoveryCode = ref("");
+const newPassword = ref("");
+const repeatPassword = ref("");
+const notice = ref("");
 // второй шаг показываем, когда пароль уже принят и нужен код
-const step = ref<"password" | "code">(session.status === "mfa_required" ? "code" : "password");
+const step = ref<"password" | "code" | "recovery">(session.status === "mfa_required" ? "code" : "password");
+
+function clearRecovery() {
+  recoveryCode.value = newPassword.value = repeatPassword.value = "";
+}
+function openRecovery() {
+  password.value = code.value = error.value = notice.value = "";
+  clearRecovery(); step.value = "recovery";
+}
+function cancelRecovery() {
+  clearRecovery(); error.value = ""; step.value = "password";
+}
+async function recoverPassword() {
+  error.value = "";
+  if (newPassword.value !== repeatPassword.value) { error.value = "Пароли не совпадают"; return; }
+  busy.value = true;
+  try {
+    await api("POST", "/api/auth/recover-password", { login: loginName.value.trim(), code: recoveryCode.value.trim(), new_password: newPassword.value });
+    clearRecovery(); password.value = ""; step.value = "password";
+    notice.value = "Пароль изменён. Войдите с новым паролем. Второй фактор сохранён.";
+  } catch (e) { error.value = (e as Error).message; }
+  finally { busy.value = false; }
+}
 
 watch(code, (v) => { code.value = v.replace(/\D/g, "").slice(0, 6); });
 
@@ -86,6 +130,9 @@ async function back() {
 .form { display: flex; flex-direction: column; gap: 16px; }
 .title { text-align: center; }
 .hint { margin: 0; text-align: center; font-size: 14px; line-height: 1.45; }
+.help { font-size: 14px; line-height: 1.45; }
+.help summary { cursor: pointer; }
+.help code { overflow-wrap: anywhere; }
 .who { color: var(--text); }
 .code { min-height: 56px; font-size: 28px; letter-spacing: 10px; text-align: center; }
 </style>

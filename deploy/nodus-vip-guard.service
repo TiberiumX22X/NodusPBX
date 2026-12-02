@@ -1,0 +1,13 @@
+[Unit]
+Description=NodusPBX: откат неподтверждённого изменения одиночного общего IP
+After=network-online.target nodus-net-guard.service
+Wants=network-online.target
+Before=nodus.service nodus-provision.service
+
+[Service]
+Type=oneshot
+ExecStart=@PREFIX@/venv/bin/python -m nodus.vip_apply guard
+Environment=PYTHONPATH=@PREFIX@/app/server
+
+[Install]
+WantedBy=multi-user.target

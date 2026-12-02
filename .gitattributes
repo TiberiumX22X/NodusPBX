@@ -1,0 +1,8 @@
+* text=auto eol=lf
+*.whl -text
+*.gz -text
+*.zip -text
+*.woff -text
+*.woff2 -text
+*.png -text
+*.jpg -text

@@ -6,7 +6,7 @@ from datetime import timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session as DbSession
 
 from nodus import auth_service as svc
@@ -47,6 +47,36 @@ class CodeIn(BaseModel):
 class ChangePasswordIn(BaseModel):
     old_password: str
     new_password: str
+
+
+class RecoverPasswordIn(BaseModel):
+    login: str = Field(min_length=1, max_length=64)
+    code: str = Field(min_length=1, max_length=200)
+    new_password: str = Field(min_length=1, max_length=1024)
+
+
+@router.post("/recover-password")
+def recover_password(body: RecoverPasswordIn, request: Request, response: Response,
+                     db: DbSession = Depends(get_db)) -> dict[str, str]:
+    from nodus import password_recovery as recovery
+
+    response.headers["Cache-Control"] = "no-store"
+    ip = client_ip(request)
+    key = f"recovery:{ip}"
+    if throttle.blocked(key):
+        raise HTTPException(429, "Слишком много попыток, подождите 10 минут")
+    try:
+        recovery.recover(db, body.login, body.code, body.new_password, ip)
+    except recovery.RecoveryError as e:
+        throttle.fail(key)
+        write_audit(db, "password_recovery_failed", ip=ip)
+        db.commit()
+        raise HTTPException(400, str(e)) from e
+    except svc.PolicyError as e:
+        raise HTTPException(422, str(e)) from e
+    db.commit()
+    response.delete_cookie(COOKIE_NAME, path="/")
+    return {"status": "ok"}
 
 
 def stage(db: DbSession, ctx: Ctx) -> str:

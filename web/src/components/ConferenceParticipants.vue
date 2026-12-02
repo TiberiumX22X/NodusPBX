@@ -1,0 +1,31 @@
+<template>
+  <section ref="root" :class="['participants', {expanded}]" :role="expanded?'dialog':undefined" :aria-modal="expanded?'true':undefined" aria-label="Участники конференции" @keydown="keys">
+    <header><strong>Участники · {{ people.length }}</strong><button ref="expandButton" type="button" :aria-expanded="expanded" :title="expanded?'Вернуть обычный размер списка':'Развернуть участников на всё окно для управления большим составом'" @click="toggle">{{ expanded?'Свернуть участников':'Развернуть участников' }}</button></header>
+    <div class="filters"><input v-model="query" title="Найти участника текущей конференции по имени или номеру" placeholder="Найти участника: номер или имя" /><select v-model="filter" title="Отобрать участников по роли или состоянию микрофона"><option value="all">Все участники</option><option value="open">Микрофон включён</option><option value="muted">Микрофон выключен</option><option value="leaders">Ведущие</option></select><span class="muted small">Показано {{ filtered.length }} из {{ people.length }}</span></div>
+    <div class="participant-grid" role="list" aria-label="Подключённые участники">
+      <article v-for="p in filtered" :key="p.channel" role="listitem" :class="['participant-card',{muted:p.muted,leader:p.moderator}]">
+        <div class="identity"><strong class="mono">{{ p.number }}</strong><small>{{ p.moderator?'Ведущий':'Участник' }} · {{ Math.floor(p.seconds/60) }} мин</small></div>
+        <div class="person-name" :title="p.name">{{ p.name||'Без имени' }}</div>
+        <div class="mic-state">{{ p.muted?'Микрофон выключен':'Микрофон включён' }}</div>
+        <div class="person-actions"><button :class="p.muted?'mic-enable':'mic-disable'" :disabled="blocked" :title="`${p.muted?'Включить':'Выключить'} микрофон ${p.number}${p.muted?'':'; слышать остальных он продолжит'}`" @click="emit('mute',p)"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 4a3 3 0 0 1 6 0v8a3 3 0 0 1-6 0zM5 10v2a7 7 0 0 0 14 0v-2M12 19v4M8 23h8"/><path v-if="!p.muted" d="M3 3l18 18"/></svg>{{ p.muted?'Включить':'Выключить' }}</button><button class="disconnect" :disabled="blocked" :title="`Отключить ${p.number} от конференции`" :aria-label="`Отключить участника ${p.number}`" @click="emit('kick',p)">×</button></div>
+      </article>
+    </div>
+    <p v-if="!people.length" class="muted">В комнате никого нет. Пригласите сотрудников ниже или наберите номер комнаты с телефона.</p>
+    <p v-else-if="!filtered.length" class="muted">По выбранным условиям никто не найден</p>
+  </section>
+</template>
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
+import type { ConfPerson } from '../api';
+const props=defineProps<{people:ConfPerson[];blocked:boolean}>();
+const emit=defineEmits<{mute:[person:ConfPerson];kick:[person:ConfPerson]}>();
+const query=ref(''),filter=ref('all'),expanded=ref(false),root=ref<HTMLElement>(),expandButton=ref<HTMLButtonElement>();
+let previousFocus:HTMLElement|null=null;
+const filtered=computed(()=>props.people.filter(p=>`${p.number} ${p.name}`.toLocaleLowerCase().includes(query.value.trim().toLocaleLowerCase())&&(filter.value==='all'||filter.value==='muted'&&p.muted||filter.value==='open'&&!p.muted||filter.value==='leaders'&&p.moderator)).sort((a,b)=>Number(b.moderator)-Number(a.moderator)||a.number.localeCompare(b.number,'ru',{numeric:true})||a.channel.localeCompare(b.channel)));
+async function toggle(){if(!expanded.value){previousFocus=document.activeElement as HTMLElement;expanded.value=true;await nextTick();expandButton.value?.focus();}else{expanded.value=false;await nextTick();previousFocus?.focus();}}
+function keys(e:KeyboardEvent){if(!expanded.value)return;if(e.key==='Escape'){e.preventDefault();void toggle();}if(e.key==='Tab'){const items=Array.from(root.value?.querySelectorAll<HTMLElement>('button:not([disabled]), input, select')??[]);const first=items[0],last=items[items.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}}
+onBeforeUnmount(()=>{if(expanded.value)previousFocus?.focus();});
+</script>
+<style scoped>
+.participants{min-width:0;margin-top:14px}header,.filters,.identity,.person-actions{display:flex;align-items:center;gap:8px}header{justify-content:space-between;flex-wrap:wrap;margin-bottom:10px}header button{font-size:.85rem;padding:5px 10px}.filters{flex-wrap:wrap;margin-bottom:10px}.filters input{flex:1;min-width:170px}.filters select{font-size:.85rem}.participant-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));align-content:start;gap:8px;max-height:440px;overflow:auto;scrollbar-gutter:stable;padding:2px}.participant-card{min-width:0;border:1px solid var(--border);border-left:3px solid #2e8a71;border-radius:8px;background:var(--surface);padding:8px}.participant-card.muted{border-left-color:#b77918;background:var(--soft)}.identity{justify-content:space-between}.identity small{font-size:.7rem;color:var(--muted)}.person-name{font-size:.85rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:5px 0}.mic-state{font-size:.7rem;margin:4px 0 7px;color:var(--muted)}.person-actions button{font-size:.78rem;min-height:30px;padding:3px 7px;display:inline-flex;gap:5px;align-items:center;justify-content:center;font-weight:600}.mic-enable{background:#087443;color:#fff;border-color:#087443;flex:1}.mic-disable{background:#ffd88a;color:#533600;border-color:#bb8425;flex:1}.disconnect{background:transparent;color:#aa2533;border-color:#bd6972;font-size:1.1rem!important;width:30px}.participants.expanded{position:fixed;inset:12px;z-index:1000;border:1px solid var(--border);border-radius:12px;background:var(--surface);box-shadow:0 0 0 30px #0008;padding:18px;display:flex;flex-direction:column}.expanded .participant-grid{max-height:none;flex:1;grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}.expanded header{flex-shrink:0}@media(max-width:540px){.participants.expanded{inset:5px;padding:10px}.participant-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.identity{flex-wrap:wrap}.filters select{max-width:100%}}
+</style>

@@ -8,16 +8,17 @@
 
   <div class="tabs" role="tablist">
     <button v-for="t in tabs" :key="t.id" :title="t.tip" role="tab" :aria-selected="tab === t.id"
-      :class="['tab', { on: tab === t.id }]" @click="tab = t.id">{{ t.title }}</button>
+      :class="['tab', { on: tab === t.id }]" @click="select(t.id)">{{ t.title }}</button>
   </div>
 
   <FirewallTab v-if="tab === 'rules'" />
   <SipGuardTab v-else-if="tab === 'sip'" />
-  <SettingsForm v-else-if="tab === 'phones'" :fields="PHONENETS_FIELDS" :lead="PHONENETS_LEAD" save-title="Сохранить сети, которым выдаются настройки телефонов" />
+  <SettingsForm v-else-if="tab === 'phones'" @dirty="dirty=$event" :fields="PHONENETS_FIELDS" :lead="PHONENETS_LEAD" save-title="Сохранить сети, которым выдаются настройки телефонов" />
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import {confirmDiscard} from "../unsavedChanges";
 import { can } from "../session";
 import SettingsForm from "../components/SettingsForm.vue";
 import { PHONENETS_FIELDS, PHONENETS_LEAD } from "../settingsFields";
@@ -30,5 +31,7 @@ const all = [
   { id: "phones", title: "Сети телефонов", perm: "settings.edit", tip: "Из каких сетей телефоны могут получать свои настройки по HTTP" },
 ];
 const tabs = computed(() => all.filter((t) => can(t.perm)));
+const dirty=ref(false);
+function select(id:string){if(id===tab.value||dirty.value&&!confirmDiscard())return;dirty.value=false;tab.value=id;}
 const tab = ref(all.find((t) => can(t.perm))?.id ?? "rules");
 </script>

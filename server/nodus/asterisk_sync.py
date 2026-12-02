@@ -207,12 +207,27 @@ def build(db: Session) -> dict[str, list[Any]]:
     return out
 
 
+def queue_sounds(db):
+    from nodus.sound_library import QUEUE, choices, selected
+
+    assigned = choices(db)
+    result = {
+        "queue_" + key: selected(db, "queue." + key, assigned) for key in QUEUE if key != "periodic"
+    }
+    result["periodic_announce"] = selected(db, "queue.periodic", assigned)
+    result["periodic_announce_frequency"] = (
+        int(get_setting(db, "sounds.periodic_seconds")) if result["periodic_announce"] else 0
+    )
+    return result
+
+
 def _build_queues(db: Session, out: dict[str, list[Any]]) -> None:
     blocked = "paused,unavailable,invalid"
     for q in db.scalars(select(CallQueue)):
         name = queue_name(q.id)
         out["queues"].append(
             AstQueue(
+                **queue_sounds(db),
                 name=name, strategy=q.strategy, timeout=q.agent_timeout, retry=1,
                 wrapuptime=q.wrapup_seconds, maxlen=q.max_length, ringinuse="no",
                 joinempty="yes" if q.join_empty else blocked,

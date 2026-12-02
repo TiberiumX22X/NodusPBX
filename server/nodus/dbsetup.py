@@ -25,7 +25,7 @@ PJSIP_TABLES = (
 ROLES = (OWNER, APP, ASTERISK, REPORT, REPLICATOR)
 
 # таблицы, которые отчётам читать нельзя
-HIDDEN_FROM_REPORTS = ("extension_secrets", "user_totp", "sessions")
+HIDDEN_FROM_REPORTS = ("extension_secrets", "user_totp", "sessions", "password_recovery")
 USERS_PUBLIC_COLUMNS = ("id", "login", "full_name", "role_id", "is_active", "created_at")
 
 

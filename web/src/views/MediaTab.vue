@@ -35,7 +35,7 @@
     <div><button title="Сохранить список музыки на удержании" class="primary" :disabled="busy" @click="saveMoh">Сохранить музыку</button></div>
   </section>
 
-  <section class="card panel" aria-label="Системные сообщения">
+  <section v-if="!hideMessages" class="card panel" aria-label="Системные сообщения">
     <h2>Системные сообщения</h2>
     <div class="muted">Что слышит свой абонент вместо стандартного сигнала. Если файл не выбран, остаётся обычный сигнал. Сообщение «занято» слышат и внешние звонящие; «неверный номер» и «ошибка набора» только свои абоненты.</div>
     <label v-for="m in MESSAGES" :key="m.key" class="setting-line">
@@ -90,6 +90,7 @@
 </template>
 
 <script setup lang="ts">
+defineProps<{hideMessages?:boolean}>();
 import { computed, onMounted, reactive, ref } from "vue";
 import { api, type SoundRow } from "../api";
 

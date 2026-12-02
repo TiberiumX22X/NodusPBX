@@ -57,7 +57,21 @@ class ModelIn(BaseModel):
     content_type: str = "text/plain; charset=utf-8"
     template_body: str = ""
     key_count: int = 0
+    key_layout: dict[str, int] = {}
     params: dict[str, Any] = {}
+
+    @field_validator("key_layout")
+    @classmethod
+    def _layout(cls, v: dict[str, int]) -> dict[str, int]:
+        bounds = {
+            "phone_page_size": (0, 200),
+            "module_page_size": (1, 60),
+            "module_pages": (1, 3),
+            "max_modules": (0, 4),
+        }
+        if any(k not in bounds or not bounds[k][0] <= n <= bounds[k][1] for k, n in v.items()):
+            raise ValueError("Некорректная раскладка клавиш")
+        return v
 
     @field_validator("name")
     @classmethod
@@ -104,6 +118,7 @@ def _model_view(db: Session, m: PhoneModel) -> dict[str, Any]:
         "content_type": m.content_type,
         "template_body": m.template_body,
         "key_count": m.key_count,
+        "key_layout": catalog.key_layout(m),
         "params": pv.public_params(m.params),
         "firmware_file": m.firmware_file,
         "devices": count,
@@ -128,7 +143,11 @@ def timezones(ctx: Ctx = Depends(edit)) -> list[dict[str, str]]:
 
 def _check_template(body: ModelIn) -> None:
     try:
-        pv.render(body.template_body, body.content_type, pv.sample_context(body.key_count))
+        pv.render(
+            body.template_body,
+            body.content_type,
+            pv.sample_context(body.key_count, body.key_layout),
+        )
     except pv.ConfigError as e:
         raise HTTPException(422, str(e)) from e
 
@@ -141,7 +160,9 @@ def phone_catalog(ctx: Ctx = Depends(edit)) -> list[dict[str, Any]]:
 
 @router.get("/phone-models")
 def list_models(ctx: Ctx = Depends(edit)) -> list[dict[str, Any]]:
-    rows = ctx.db.scalars(select(PhoneModel).order_by(PhoneModel.name))
+    rows = ctx.db.scalars(
+        select(PhoneModel).where(PhoneModel.is_deleted.is_(False)).order_by(PhoneModel.name)
+    )
     return [_model_view(ctx.db, m) for m in rows]
 
 
@@ -154,7 +175,11 @@ def model_examples(ctx: Ctx = Depends(edit)) -> list[dict[str, Any]]:
 def preview_model(body: ModelIn, ctx: Ctx = Depends(edit)) -> dict[str, str]:
     """Пробная сборка по условным данным: шаблон проверяется до сохранения."""
     try:
-        text = pv.render(body.template_body, body.content_type, pv.sample_context(body.key_count))
+        text = pv.render(
+            body.template_body,
+            body.content_type,
+            pv.sample_context(body.key_count, body.key_layout),
+        )
     except pv.ConfigError as e:
         raise HTTPException(422, str(e)) from e
     return {
@@ -190,7 +215,7 @@ def create_model(body: ModelIn, ctx: Ctx = Depends(edit)) -> dict[str, Any]:
 
 def _model_or_404(ctx: Ctx, mid: int) -> PhoneModel:
     m = ctx.db.get(PhoneModel, mid)
-    if m is None:
+    if m is None or m.is_deleted:
         raise HTTPException(404, "Модель не найдена")
     return m
 
@@ -234,7 +259,9 @@ def delete_model(mid: int, ctx: Ctx = Depends(edit)) -> dict[str, str]:
         details={"name": m.name},
         ip=ctx.ip,
     )
-    ctx.db.delete(m)
+    m.is_deleted = True
+    m.deleted_at = clock.utcnow()
+    m.updated_by = ctx.user.id
     ctx.db.commit()
     return {"status": "deleted"}
 
@@ -277,6 +304,7 @@ class KeyIn(BaseModel):
 
 class DeviceIn(BaseModel):
     mac: str
+    expected_mac: str | None = None
     model_id: int
     extension_id: int | None = None
     extension2_id: int | None = None
@@ -299,14 +327,15 @@ class DeviceIn(BaseModel):
             raise ValueError(f"Модулей расширения от 0 до {catalog.MAX_MODULES}")
         return v
 
-    @field_validator("mac")
+    @field_validator("mac", "expected_mac")
     @classmethod
-    def _mac(cls, v: str) -> str:
-        return pv.normalize_mac(v)
+    def _mac(cls, v: str | None) -> str | None:
+        return pv.normalize_mac(v) if v is not None else None
 
 
 def device_views(db: Session, devices: list[Device]) -> list[dict[str, Any]]:
-    models = {m.id: m.name for m in db.scalars(select(PhoneModel))}
+    model_rows = {m.id: m for m in db.scalars(select(PhoneModel))}
+    models = {mid: m.name for mid, m in model_rows.items()}
     exts = {e.id: e for e in db.scalars(select(Extension).where(Extension.is_deleted.is_(False)))}
     keys: dict[int, list[dict[str, Any]]] = {}
     for k in db.scalars(
@@ -342,6 +371,7 @@ def device_views(db: Session, devices: list[Device]) -> list[dict[str, Any]]:
                 "state": "assigned" if ext else "pending",
                 "note": d.note,
                 "modules": d.modules,
+                "key_layout": catalog.key_layout(model_rows.get(d.model_id)),
                 "last_fetch_at": d.last_fetch_at.isoformat() if d.last_fetch_at else None,
                 "last_ip": d.last_ip,
                 "firmware": d.firmware,
@@ -356,7 +386,7 @@ def check_device(ctx: Ctx, body: DeviceIn, current: Device | None) -> PhoneModel
     if body.profile_id and db.get(PhoneProfile, body.profile_id) is None:
         raise HTTPException(422, "Нет такого профиля телефона")
     model = db.get(PhoneModel, body.model_id)
-    if model is None:
+    if model is None or model.is_deleted:
         raise HTTPException(422, "Нет такой модели телефона")
     if body.extension2_id is not None and body.extension_id is None:
         raise HTTPException(422, "Вторая линия возможна только при заданной первой")
@@ -390,7 +420,9 @@ def check_device(ctx: Ctx, body: DeviceIn, current: Device | None) -> PhoneModel
     positions = [k.position for k in body.keys]
     if len(set(positions)) != len(positions):
         raise HTTPException(422, "Кнопки повторяются")
-    limit = model.key_count + catalog.KEYS_PER_MODULE * body.modules
+    if body.modules > catalog.key_layout(model)["max_modules"]:
+        raise HTTPException(422, "Превышено число панелей для модели")
+    limit = catalog.key_limit(model, body.modules)
     if any(not 1 <= p <= limit for p in positions):
         raise HTTPException(422, f"У телефона с модулями кнопок: {limit}")
     return model
@@ -442,10 +474,18 @@ def list_devices(
 
 def save_device(ctx: Ctx, body: DeviceIn, current: Device | None = None) -> Device:
     """Одна проверка и запись для редактора, мастера, замены и пакетного назначения. Без commit."""
-    if current and body.mac != current.mac:
-        raise HTTPException(422, "MAC менять нельзя: используйте замену телефона")
+    old_mac = current.mac if current else None
+    if current and body.expected_mac is not None and body.expected_mac != old_mac:
+        raise HTTPException(409, "MAC уже изменён: обновите список и откройте устройство заново")
+    if current and body.mac != old_mac and body.expected_mac is None:
+        raise HTTPException(
+            422, "Для исправления MAC откройте устройство заново и укажите прежний MAC"
+        )
     check_device(ctx, body, current)
     d = current or Device(mac=body.mac)
+    if current and body.mac != old_mac:
+        d.mac = body.mac
+        d.last_ip = d.last_fetch_at = d.firmware = None
     for field in (
         "model_id",
         "extension_id",
@@ -471,7 +511,11 @@ def save_device(ctx: Ctx, body: DeviceIn, current: Device | None = None) -> Devi
         user_id=ctx.user.id,
         object_type="device",
         object_id=d.id,
-        details={"mac": d.mac, "extension_id": d.extension_id},
+        details={
+            "mac": d.mac,
+            "extension_id": d.extension_id,
+            **({"old_mac": old_mac} if current and old_mac != d.mac else {}),
+        },
         ip=ctx.ip,
     )
     return d
@@ -519,7 +563,9 @@ def put_device_keys(did: int, body: KeysIn, ctx: Ctx = Depends(edit)) -> dict[st
     positions = [k.position for k in body.keys]
     if len(set(positions)) != len(positions):
         raise HTTPException(422, "Клавиши повторяются")
-    limit = (model.key_count if model else 0) + catalog.KEYS_PER_MODULE * body.modules
+    if body.modules > catalog.key_layout(model)["max_modules"]:
+        raise HTTPException(422, "Превышено число панелей для модели")
+    limit = catalog.key_limit(model, body.modules)
     if any(not 1 <= p <= limit for p in positions):
         raise HTTPException(422, f"У телефона с модулями клавиш: {limit}")
     d.modules, d.updated_by = body.modules, ctx.user.id
@@ -550,7 +596,13 @@ def export_device_keys(did: int, ctx: Ctx = Depends(edit)) -> Response:
         select(DeviceKey).where(DeviceKey.device_id == d.id).order_by(DeviceKey.position)
     ):
         w.writerow(
-            [k.position, catalog.zone_name(k.position, base), k.mode, k.number, k.label or ""]
+            [
+                k.position,
+                catalog.zone_name(k.position, base, model),
+                k.mode,
+                k.number,
+                k.label or "",
+            ]
         )
     write_audit(
         ctx.db,
@@ -596,7 +648,7 @@ def parse_device_keys(did: int, body: KeysCsvIn, ctx: Ctx = Depends(edit)) -> di
         start = 1
     if "position" not in cols or "number" not in cols:
         raise HTTPException(422, "Нужны колонки position и number")
-    limit = base + catalog.KEYS_PER_MODULE * catalog.MAX_MODULES
+    limit = catalog.key_limit(model, catalog.key_layout(model)["max_modules"])
     keys: list[dict[str, Any]] = []
     errors: list[dict[str, Any]] = []
     seen: set[int] = set()
@@ -630,7 +682,7 @@ def parse_device_keys(did: int, body: KeysCsvIn, ctx: Ctx = Depends(edit)) -> di
             keys.append(item.model_dump())
     keys.sort(key=lambda k: k["position"])
     top = max((k["position"] for k in keys), default=0)
-    need = 0 if top <= base else -(-(top - base) // catalog.KEYS_PER_MODULE)
+    need = 0 if top <= base else -(-(top - base) // catalog.module_capacity(model))
     return {"keys": keys, "errors": errors, "modules_needed": need}
 
 
@@ -1117,6 +1169,7 @@ def device_command(body: CommandIn, ctx: Ctx = Depends(edit)) -> dict[str, Any]:
     exts = {e.id: e.number for e in db.scalars(select(Extension))}
     results: list[dict[str, Any]] = []
     sync_jobs: list[tuple[Device, str]] = []
+    busy = rs.busy_numbers(db) if body.command == "sync" else set()
     for d in db.scalars(
         select(Device)
         .where(Device.id.in_(body.ids), Device.is_deleted.is_(False))
@@ -1126,6 +1179,16 @@ def device_command(body: CommandIn, ctx: Ctx = Depends(edit)) -> dict[str, Any]:
             "device_id": d.id, "mac": pv.display_mac(d.mac), "ok": False, "error": None, "text": "",
         }  # fmt: skip
         results.append(row)
+        if (models[d.model_id].vendor or "").lower() == "fanvil":
+            if body.command != "sync":
+                row["error"] = "Для Fanvil пока подтверждено только обновление настройки"
+                continue
+            if not body.confirm:
+                row["error"] = "Fanvil может перезагрузиться: подтвердите обновление настройки"
+                continue
+            if {exts.get(d.extension_id), exts.get(d.extension2_id)} & busy - {None}:
+                row["error"] = "На телефоне идёт разговор: повторите после завершения"
+                continue
         if body.command == "sync":
             num = exts.get(d.extension_id)
             if num:
@@ -1237,7 +1300,10 @@ def import_devices(body: ImportIn, ctx: Ctx = Depends(edit)) -> dict[str, Any]:
     rows = parse_device_csv(body.text)
     if len(rows) > 5000:
         raise HTTPException(422, "Не больше 5000 строк за раз")
-    models = {m.name.casefold(): m for m in db.scalars(select(PhoneModel))}
+    models = {
+        m.name.casefold(): m
+        for m in db.scalars(select(PhoneModel).where(PhoneModel.is_deleted.is_(False)))
+    }
     default_model = db.get(PhoneModel, body.model_id) if body.model_id else None
     if body.model_id and default_model is None:
         raise HTTPException(422, "Нет такой модели телефона")

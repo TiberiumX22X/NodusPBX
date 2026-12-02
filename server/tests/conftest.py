@@ -89,6 +89,7 @@ def client(migrated_engine, monkeypatch, fake_clock):
     from nodus import deps
     from nodus.deps import get_db
     from nodus.main import app
+    from nodus.provision_app import app as provision_app
 
     monkeypatch.setattr(
         deps, "_engine", migrated_engine
@@ -100,12 +101,14 @@ def client(migrated_engine, monkeypatch, fake_clock):
             yield db
 
     app.dependency_overrides[get_db] = override
+    provision_app.dependency_overrides[get_db] = override
     with migrated_engine.begin() as c:  # тесты идут по http, а не https
         c.execute(sa.text("UPDATE settings SET value = 'false' WHERE key = 'auth.cookie_secure'"))
     with TestClient(app) as tc:
         tc.engine = migrated_engine
         yield tc
     app.dependency_overrides.clear()
+    provision_app.dependency_overrides.clear()
 
 
 @pytest.fixture(autouse=True)

@@ -15,7 +15,7 @@ HEAD = """<?xml version="1.0" encoding="UTF-8" ?>
 <config version="1">
 <P91>1</P91>
 {% if phonebook_url %}
-<P330>2</P330>
+<P330>1</P330>
 <P331>{{ phonebook_url }}</P331>
 <P333>0</P333>
 {% endif %}

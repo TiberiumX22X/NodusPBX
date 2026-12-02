@@ -17,6 +17,16 @@ BLF_TYPES = ("blf", "line", "speed_dial", "park", "transfer", "none")  # вид�
 
 CATALOG: list[dict[str, Any]] = [
     {
+        "model": "J6",
+        "vendor": "Fanvil",
+        "accounts": 20,
+        "line_keys": 9,
+        "blf_keys": 18,
+        "expansion": {"module": "EXT (3 страницы)", "max_modules": 1, "keys_per_module": 60},
+        "note": "Модель указана владельцем; веб 2.12.22.2. Аппарат 2×9, EXT 3×20. "
+        "Проверена одна подключённая панель; больший состав не подтверждён.",
+    },
+    {
         "model": "GRP2613",
         "vendor": "Grandstream",
         "accounts": 4,
@@ -118,6 +128,23 @@ def zone_of(position: int, own_keys: int) -> int:
     return (position - own_keys - 1) // KEYS_PER_MODULE + 1
 
 
-def zone_name(position: int, own_keys: int) -> str:
-    z = zone_of(position, own_keys)
+def zone_name(position: int, own_keys: int, model: Any = None) -> str:
+    per = module_capacity(model)
+    z = 0 if position <= own_keys else (position - own_keys - 1) // per + 1
     return "phone" if z == 0 else f"ext{z}"
+
+
+DEFAULT_LAYOUT = {"phone_page_size": 0, "module_page_size": 40, "module_pages": 1, "max_modules": 4}
+
+
+def key_layout(model: Any) -> dict[str, int]:
+    return {**DEFAULT_LAYOUT, **(getattr(model, "key_layout", None) or {})}
+
+
+def module_capacity(model: Any) -> int:
+    layout = key_layout(model)
+    return layout["module_page_size"] * layout["module_pages"]
+
+
+def key_limit(model: Any, modules: int) -> int:
+    return (model.key_count if model else 0) + module_capacity(model) * modules

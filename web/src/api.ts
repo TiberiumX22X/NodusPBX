@@ -91,12 +91,14 @@ export interface ModelParams {
 export interface PhoneModelRow {
   id: number; name: string; vendor: string | null; description: string | null;
   firmware: string | null; file_name_pattern: string; content_type: string;
+  key_layout?: import("./keyGrid").KeyLayout;
   template_body: string; key_count: number; devices: number; note?: string;
   params?: ModelParams; firmware_file?: string | null;
 }
 export interface TimezoneRow { value: string; label: string }
 export interface DeviceKeyRow { position: number; number: string; label: string | null; mode: "blf" | "line" }
 export interface DeviceRow {
+  key_layout?: import("./keyGrid").KeyLayout;
   profile_id?: number | null; profile?: string | null; params?: Record<string, unknown>;
   id: number; mac: string; model_id: number; model: string | null; extension_id: number | null;
   number: string | null; name: string | null; state: "assigned" | "pending"; note: string | null;
@@ -105,6 +107,8 @@ export interface DeviceRow {
   key_template_id: number | null; key_template: string | null; modules: number;
 }
 export interface ForwardRow {
+  starts_at?:string|null; ends_at?:string|null; timeout_seconds?:number|null;
+  temporary_active?:boolean; temporary?:{ends_at:string}|null; effective_target?:{number:string|null;name:string|null};
   id: number; extension_id: number; number: string; name: string; condition: string;
   condition_label: string; dest_type: "extension" | "ring_group" | "external"; dest_id: number | null;
   dest_number: string | null; target: { number: string | null; name: string | null };
@@ -205,7 +209,7 @@ export interface ConfPerson {
   seconds: number; since: string | null;
 }
 export interface ConfGroupRow {
-  id: number; name: string; members: { id: number; number: string; name: string }[];
+  id: number; name: string; members: { id: number; number: string; name: string; start_muted?: boolean }[];
 }
 export interface CallRow {
   id: number; started_at: string; direction: "internal" | "inbound" | "outbound";

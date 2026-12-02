@@ -27,14 +27,14 @@ LEVELS = ("info", "warning", "error")
 
 
 class Event(IdMixin, Base):
-    """Событие. Повтор того же (код, ключ) увеличивает счётчик, пока событие не закрыто."""
+    """Повторы текущей проблемы объединяются до восстановления, сохраняя ручное закрытие."""
 
     __tablename__ = "events"
     __table_args__ = (
         CheckConstraint("level IN ('info', 'warning', 'error')", name="level"),
         Index(
             "uq_events_open", "code", "dedupe_key", unique=True,
-            postgresql_where=text("resolved_at IS NULL"),
+            postgresql_where=text("resolved_at IS NULL OR suppressed"),
         ),
         Index("ix_events_at", "at"),
     )  # fmt: skip
@@ -54,6 +54,8 @@ class Event(IdMixin, Base):
         BigInteger, ForeignKey("users.id", ondelete="SET NULL")
     )
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    recovery_managed: Mapped[bool] = mapped_column(default=False, server_default="false")
+    suppressed: Mapped[bool] = mapped_column(default=False, server_default="false")
     notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     notify_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 

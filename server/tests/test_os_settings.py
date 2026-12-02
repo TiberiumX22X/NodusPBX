@@ -46,6 +46,44 @@ def test_change_endpoint_is_light(env):
     assert d["change"] is None and "job" in d
 
 
+def test_vip_saved_without_activation(env):
+    r = env.post("/api/os/vip", json={"interface": "eth0", "address": "10.1.1.50", "prefix": 24})
+    assert r.status_code == 202, r.text
+    assert sent(env)["action"] == "vip-save"
+    assert sent(env)["vip"]["address"] == "10.1.1.50"
+
+
+def test_vip_activation_needs_explicit_confirmation(env):
+    r = env.post("/api/os/vip/activate", json={})
+    assert r.status_code == 409
+    assert not (env.req / "request").exists()
+    r = env.post("/api/os/vip/activate", json={"confirm": True})
+    assert r.status_code == 202, r.text
+    assert sent(env)["action"] == "vip-activate"
+    assert sent(env)["vip"] == {"confirm": True, "wait": 120}
+
+
+def test_vip_rejects_bad_input_and_unknown_action(env):
+    for bad in ({"address": "224.0.0.1"}, {"interface": "lo"}, {"interface": "eth9"}):
+        r = env.post("/api/os/vip", json={"interface": "eth0", "address": "10.1.1.50",
+                                         "prefix": 24} | bad)
+        assert r.status_code == 422
+    assert env.post("/api/os/vip/reboot", json={}).status_code == 404
+    assert not (env.req / "request").exists()
+
+
+def test_vip_blocks_main_network_and_ha_creation(env):
+    (env.tmp / "st" / "vip.json").write_text(json.dumps({
+        "active": {"address": "10.1.1.50", "interface": "eth0", "prefix": 24}}))
+    assert env.get("/api/os").json()["vip"]["active"]["address"] == "10.1.1.50"
+    assert env.post("/api/os/network", json=NET).status_code == 409
+    r = env.post("/api/nodes/ha/create", json={"node_name": "one",
+                 "self_address": "10.1.1.10", "peer_address": "10.1.1.11",
+                 "vip": "10.1.1.51", "interface": "eth0"})
+    assert r.status_code == 409, r.text
+    assert not (env.req / "request").exists()
+
+
 def test_network_change_queues_job_with_params(env):
     r = env.post("/api/os/network", json=NET)
     assert r.status_code == 202, r.text
@@ -140,3 +178,6 @@ def test_permission_required(client, fake_clock):
     login(client, "op")
     assert client.get("/api/os").status_code in (401, 403)
     assert client.post("/api/os/confirm").status_code in (401, 403)
+    assert client.post("/api/os/vip", json={"interface": "eth0", "address": "10.1.1.50",
+                                          "prefix": 24}).status_code in (401, 403)
+    assert client.post("/api/os/vip/activate", json={"confirm": True}).status_code in (401, 403)

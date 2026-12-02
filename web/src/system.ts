@@ -26,6 +26,8 @@ export interface SysInfo {
 }
 
 export const ACTION_TITLES: Record<string, string> = {
+  "vip-save": "Сохранение параметров общего IP", "vip-activate": "Включение общего IP",
+  "vip-deactivate": "Выключение общего IP", "vip-confirm": "Подтверждение общего IP", "vip-revert": "Откат общего IP",
   update: "Обновление", rollback: "Откат", restore: "Восстановление из копии",
   "apply-network": "Применение сети", list: "Обновление списка версий",
   "tls-apply": "Применение сертификата и HTTPS", "service-restart": "Перезапуск службы", reboot: "Перезагрузка сервера", "os-network": "Смена сетевых настроек", "os-system": "Имя, пояс и время ОС", "os-confirm": "Подтверждение сети", "os-revert": "Откат сетевых настроек", "archive-mount": "Подключение хранилища архива", "archive-unmount": "Отключение хранилища архива",

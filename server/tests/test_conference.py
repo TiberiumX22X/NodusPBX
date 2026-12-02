@@ -247,7 +247,7 @@ def test_joined_conference_participant_counts_as_answered(admin, ami):
         assert c.disposition == "answered" and c.billsec >= 1 and c.answered_at is not None
 
 
-def test_absent_invitees_and_call_again(admin, ami):
+def test_absent_invitees_and_call_again(admin, ami, fake_clock):
     a, b = mk_ext(admin, "1001"), mk_ext(admin, "1002")
     room = mk_room(admin)
     gid = admin.post("/api/conference-groups", json={"name": "Г", "member_ids": [a["id"], b["id"]]}).json()["id"]  # fmt: skip
@@ -257,6 +257,7 @@ def test_absent_invitees_and_call_again(admin, ami):
     assert [p["number"] for p in live["participants"]] == ["1001"]
     assert [x["number"] for x in live["absent"]] == ["1002"]
     ami.calls.clear()
+    fake_clock.advance(31)  # повторный набор разрешён после завершения предыдущего приглашения
     r = admin.post(f"/api/conference-rooms/{room['id']}/call", json={"number": "1002"})
     assert r.json() == {"called": 1, "already_in": 0, "failed": 0}
     assert [c["Channel"] for c in ami.calls] == ["PJSIP/1002"]

@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     Boolean,
     CheckConstraint,
     Date,
+    DateTime,
     ForeignKey,
+    Integer,
     String,
     UniqueConstraint,
 )
@@ -42,3 +45,8 @@ class CallForward(IdMixin, AuditFieldsMixin, Base):
     ends_on: Mapped[date | None] = mapped_column(Date)  # включительно
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     note: Mapped[str | None] = mapped_column(String(255))
+
+    starts_at: Mapped[datetime | None] = mapped_column(DateTime)
+    ends_at: Mapped[datetime | None] = mapped_column(DateTime)
+    timeout_seconds: Mapped[int | None] = mapped_column(Integer)
+    temporary: Mapped[dict | None] = mapped_column(JSON)

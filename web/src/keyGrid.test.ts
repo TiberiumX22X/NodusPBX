@@ -50,3 +50,12 @@ describe("keyGrid", () => {
     expect(fromSlots(applyImport(s, [k(3, "z")], true).slots)).toEqual([k(3, "z")]);
   });
 });
+
+
+it("Fanvil: 2 страницы аппарата и 3 страницы одной EXT без потери последней клавиши", () => {
+  const layout = { phone_page_size: 9, module_page_size: 20, module_pages: 3, max_modules: 1 };
+  const zones = zonesOf(18, 1, layout);
+  expect(zones.map(z => [z.from, z.to])).toEqual([[1,9],[10,18],[19,38],[39,58],[59,78]]);
+  expect(zones[4].title).toContain("страница 3");
+  expect(fromSlots(toSlots([k(78, "7000")], 78))).toEqual([k(78, "7000")]);
+});

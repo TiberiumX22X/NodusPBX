@@ -36,6 +36,8 @@
     </template>
   </section>
 
+  <SingleVip v-if="data" :state="data.vip" :interfaces="data.interfaces" :ha="data.ha" :sip-bind="data.sip_bind" :disabled="busy || running || !data.helper || data.change?.state === 'pending'" @refresh="load" />
+
   <section class="card pad" aria-label="Имя, время и часовой пояс">
     <h2>Имя, часовой пояс и время</h2>
     <p v-if="data" class="muted small">Сейчас: имя <b class="mono">{{ data.hostname }}</b>, пояс <b>{{ zoneLabel(data.time.timezone) }}</b>,
@@ -57,6 +59,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import { api } from "../api";
 import TimezonePicker from "../components/TimezonePicker.vue";
+import SingleVip, { type VipState } from "../components/SingleVip.vue";
 import { zoneLabel } from "../timezones";
 import { ACTION_TITLES, type Job } from "../system";
 
@@ -65,20 +68,22 @@ interface Data {
   hostname: string; interfaces: Iface[]; gateway: { address: string } | null; dns: string[];
   time: { timezone: string; synchronized: boolean }; ntp_servers: string[];
   change: { state: string } | null; helper: boolean; job: Job; ha: boolean; rollback_seconds: number; sip_bind: string;
+  vip?: VipState;
 }
 const data = ref<Data | null>(null);
 const offline = ref(false); const error = ref(""); const busy = ref(false);
 const net = reactive({ interface: "", address: "", prefix: 24, gateway: "", dns: "" });
 const sys = reactive({ hostname: "", timezone: "", ntp: "" });
 let timer: number | undefined; let alive = true; let filled = false;
-const osJob = computed(() => (data.value?.job.action ?? "").startsWith("os-"));
+const osJob = computed(() => /^(os|vip)-/.test(data.value?.job.action ?? ""));
 const running = computed(() => data.value?.job.state === "running" && osJob.value);
-const editable = computed(() => !!data.value && data.value.helper && !data.value.ha && data.value.change?.state !== "pending");
+const editable = computed(() => !!data.value && data.value.helper && !data.value.ha && data.value.change?.state !== "pending" && !data.value.vip?.active && data.value.vip?.change?.state !== "pending");
 
 function fill(d: Data) {
-  const i = d.interfaces.find((x) => x.addresses.length) ?? d.interfaces[0];
+  const i = d.interfaces.find((x) => x.addresses.some(a => a.address !== d.vip?.active?.address)) ?? d.interfaces[0];
   if (!i) return;
-  net.interface = i.name; net.address = i.addresses[0]?.address ?? ""; net.prefix = i.addresses[0]?.prefix ?? 24;
+  const primary = i.addresses.find(a => a.address !== d.vip?.active?.address);
+  net.interface = i.name; net.address = primary?.address ?? ""; net.prefix = primary?.prefix ?? 24;
   net.gateway = d.gateway?.address ?? ""; net.dns = d.dns.join(", ");
   sys.hostname = d.hostname; sys.timezone = d.time.timezone; sys.ntp = d.ntp_servers.join(", ");
 }
@@ -91,7 +96,7 @@ async function load() {
     const st = (e as { status?: number }).status;
     if (st === undefined || st >= 502) offline.value = true; else error.value = (e as Error).message;
   }
-  if (alive) timer = window.setTimeout(load, offline.value || running.value ? 2000 : 10000);
+  if (alive) timer = window.setTimeout(load, offline.value || running.value || data.value?.vip?.change?.state === 'pending' ? 2000 : 10000);
 }
 const list = (s: string) => s.split(/[,\s]+/).filter(Boolean);
 async function applyNet() {

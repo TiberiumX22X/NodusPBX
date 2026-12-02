@@ -1,7 +1,8 @@
 import { flushPromises, mount } from "@vue/test-utils";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CertsTab from "./views/CertsTab.vue";
 import { session } from "./session";
+import { portalNavigation, portalUrl } from "./portalNavigation";
 
 const BASE = {
   has_cert: false, subject: null, issuer: null, sans: [], not_after: null, days_left: null, fingerprint: null,
@@ -24,6 +25,7 @@ function mockApi(over: Record<string, unknown>) {
   return calls;
 }
 beforeEach(() => { session.permissions = ["nodes.manage"]; });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe("вкладка «Сертификаты»", () => {
   it("без сертификата предлагает создать, включить HTTPS нельзя", async () => {
@@ -44,6 +46,7 @@ describe("вкладка «Сертификаты»", () => {
     await w.findAll("button").find((b) => b.text() === "Включить HTTPS")!.trigger("click");
     await flushPromises();
     expect(calls).toContain("POST /api/tls/enable");
+    w.unmount();
   });
 
   it("при включённом HTTPS предлагает cookie только по HTTPS и выключение", async () => {
@@ -61,5 +64,74 @@ describe("вкладка «Сертификаты»", () => {
     const w = mount(CertsTab);
     await flushPromises();
     expect(w.text()).toContain("портал не ответил");
+  });
+
+  it.each([true, false])("меняет протокол, сохраняя путь, порт и вкладку (%s)", (enable) => {
+    expect(portalUrl(enable, "http://192.168.2.150:8000/?view=1#/certs"))
+      .toBe(`${enable ? "https" : "http"}://192.168.2.150:8000/?view=1#/certs`);
+  });
+
+  it("использует отдельный порт портала при переходе", () => {
+    expect(portalUrl(true, "http://192.168.2.150:8000/?view=1#/certs", 8443))
+      .toBe("https://192.168.2.150:8443/?view=1#/certs");
+  });
+
+  it.each([true, false])("после разрыва соединения переходит на нужный протокол (%s)", async (enable) => {
+    vi.useFakeTimers();
+    let submitted = false, readsAfterPost = 0;
+    const open = vi.spyOn(portalNavigation, "open").mockImplementation(() => {});
+    vi.stubGlobal("confirm", () => true);
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "POST") { submitted = true; return new Response("{}", { status: 202 }); }
+      if (submitted && readsAfterPost++ > 0) throw new TypeError("Failed to fetch");
+      // The helper has not yet picked up the request: the first GET is stale.
+      return new Response(JSON.stringify({ ...BASE, ...CERT, https_enabled: !enable }), { status: 200 });
+    }));
+    const w = mount(CertsTab);
+    await flushPromises();
+    const button = enable ? "Включить HTTPS" : "Выключить HTTPS";
+    await w.findAll("button").find(b => b.text() === button)!.trigger("click");
+    await flushPromises();
+    expect(w.get('a[title="Открыть портал по новому протоколу вручную"]').attributes("href"))
+      .toBe(portalUrl(enable));
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(open).toHaveBeenCalledExactlyOnceWith(portalUrl(enable));
+    w.unmount();
+  });
+
+  it("при откате HTTPS прекращает переход и показывает причину", async () => {
+    vi.useFakeTimers();
+    let submitted = false;
+    const open = vi.spyOn(portalNavigation, "open").mockImplementation(() => {});
+    vi.stubGlobal("confirm", () => true);
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "POST") { submitted = true; return new Response("{}", { status: 202 }); }
+      return new Response(JSON.stringify({ ...BASE, ...CERT, ...(submitted ? {
+        job: { state: "failed", action: "tls-apply", at: "new-job", message: "Прежнее состояние возвращено" },
+      } : {}) }), { status: 200 });
+    }));
+    const w = mount(CertsTab);
+    await flushPromises();
+    await w.findAll("button").find(b => b.text() === "Включить HTTPS")!.trigger("click");
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(open).not.toHaveBeenCalled();
+    expect(w.text()).toContain("Прежнее состояние возвращено");
+    w.unmount();
+  });
+
+  it("после ухода со страницы отменяет отложенный переход", async () => {
+    vi.useFakeTimers();
+    mockApi(CERT);
+    const open = vi.spyOn(portalNavigation, "open").mockImplementation(() => {});
+    const w = mount(CertsTab);
+    await flushPromises();
+    await w.findAll("button").find(b => b.text() === "Включить HTTPS")!.trigger("click");
+    await flushPromises();
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("offline"); }));
+    await vi.advanceTimersByTimeAsync(3000);
+    w.unmount();
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(open).not.toHaveBeenCalled();
   });
 });

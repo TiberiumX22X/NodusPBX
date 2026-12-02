@@ -39,7 +39,6 @@ ENV_FILE="$ETC/nodus.env"
 [ -f "$ENV_FILE" ] && [ -d "$PREFIX/app" ] || die "NodusPBX не установлена: сначала install.sh"
 load_env "$ENV_FILE"
 PG_URL=${NODUS_MIGRATE_URL/+psycopg/}
-HEALTH_URL="http://${NODUS_HOST}:${NODUS_PORT}/api/health"
 
 if [ -f "$ETC/ha.conf" ] && [ "$(psql -At -d "$PG_URL" -c 'SELECT pg_is_in_recovery()' 2>/dev/null)" = "t" ]; then
   die "это резервный узел: восстанавливайте на главном, база дойдёт до резервного по репликации"
@@ -53,8 +52,18 @@ tar -C "$W" --no-same-owner -xzf "$ARCHIVE" db.dump manifest.json
 tar -C "$W" --no-same-owner -xzf "$ARCHIVE" nodus.env 2>/dev/null || true
 chmod 600 "$W"/* 2>/dev/null || true
 
-svc_stop() { if [ "$SYSTEMD" -eq 1 ]; then systemctl stop nodus.service; systemctl stop nodus-agi.service 2>/dev/null || true; else eval "${NODUS_STOP_CMD:-true}"; fi; }
-svc_start() { if [ "$SYSTEMD" -eq 1 ]; then systemctl start nodus.service; systemctl start nodus-agi.service 2>/dev/null || true; else eval "${NODUS_START_CMD:-true}"; fi; }
+svc_stop() { if [ "$SYSTEMD" -eq 1 ]; then systemctl stop nodus.service; systemctl stop nodus-provision.service 2>/dev/null || true; systemctl stop nodus-agi.service 2>/dev/null || true; else eval "${NODUS_STOP_CMD:-true}"; fi; }
+svc_start() {
+  if [ "$SYSTEMD" -eq 1 ]; then
+    systemctl start nodus.service || return 1
+    if [ -f "$PREFIX/app/deploy/nodus-provision.service" ]; then
+      systemctl start nodus-provision.service || return 1
+    fi
+    systemctl start nodus-agi.service 2>/dev/null || true
+  else
+    eval "${NODUS_START_CMD:-true}"
+  fi
+}
 
 say "Остановка и копия текущей базы"
 svc_stop
@@ -92,7 +101,7 @@ if asterisk_present; then setup_asterisk "$PREFIX" "$ETC"; fi
 say "Запуск"
 svc_start
 for _ in $(seq 1 "$HEALTH_WAIT"); do
-  curl -fsS -o /dev/null "$HEALTH_URL" 2>/dev/null && { say "Восстановлено, служба отвечает"; exit 0; }
+  web_services_healthy "$ETC" "$PREFIX" 2>/dev/null && { say "Восстановлено, служба отвечает"; exit 0; }
   sleep 1
 done
 die "служба не отвечает после восстановления; прежняя база: $PREFIX/backups/pre-restore-$STAMP.dump"

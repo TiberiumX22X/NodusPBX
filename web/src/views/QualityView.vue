@@ -5,6 +5,7 @@
       <div class="muted sub">Потери пакетов, джиттер и задержка по звонкам: какие телефоны и линии работают плохо</div>
     </div>
   </header>
+  <SectionSettings section="quality" title="Пороги качества" />
   <div v-if="error" role="alert" class="alert">{{ error }}</div>
 
   <div class="filters">
@@ -52,11 +53,12 @@
         </tbody>
       </table>
     </section>
-    <div class="muted small">Замеряется нога звонящего: его телефон или линия оператора для входящих. Короткие звонки (меньше секунды разговора) не учитываются. Пороги — в Настройки → Качество связи; три плохих звонка одного номера за час открывают событие.</div>
+    <div class="muted small">Замеряется нога звонящего: его телефон или линия оператора для входящих. Короткие звонки (меньше секунды разговора) не учитываются. Пороги — в Журнал и отчёты → Качество связи → Настройки; три плохих звонка одного номера за час открывают событие.</div>
   </template>
 </template>
 
 <script setup lang="ts">
+import SectionSettings from "../components/SectionSettings.vue";
 import { onMounted, ref } from "vue";
 import { api } from "../api";
 

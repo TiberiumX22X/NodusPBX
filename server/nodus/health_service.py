@@ -22,7 +22,7 @@ import subprocess  # noqa: S404
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select, text
+from sqlalchemy import or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
@@ -46,6 +46,7 @@ from nodus.settings_store import get_setting
 log = logging.getLogger("nodus.health")
 
 UNITS = {
+    "provision": ("HTTP-автонастройка телефонов", "nodus-provision"),
     "nodus": ("Портал и API", "nodus"),
     "agi": ("Фоновая служба", "nodus-agi"),
     "asterisk": ("Asterisk", "asterisk"),
@@ -149,6 +150,7 @@ def task_failed(engine: Engine, name: str, exc: BaseException) -> None:
                 f"Задача «{title}» не работает: {_short(exc)}",
                 level="error", dedupe_key=name,
                 details={"task": name, "error": _short(exc), "fails": n},
+                recovery_managed=True,
             )  # fmt: skip
             db.commit()
     except Exception:
@@ -258,6 +260,7 @@ def check_services(db: Session, me: str) -> None:
                     level="error", dedupe_key=key,
                     details={"service": key, "state": st["detail"], "exit": st["exit"],
                              "result": st["result"]},
+                    recovery_managed=True,
                 )  # fmt: skip
             continue
         _bad.pop(key, None)
@@ -272,6 +275,7 @@ def check_services(db: Session, me: str) -> None:
                 db, "services", "service_hung",
                 f"Фоновая служба не отвечает уже {age // 60} мин (процесс работает)",
                 level="error", dedupe_key="agi", details={"seconds": age},
+                recovery_managed=True,
             )  # fmt: skip
         else:
             events_service.resolve(db, "service_hung", "agi")
@@ -339,6 +343,7 @@ def check_helper(db: Session) -> None:
             db, "apply", "fw_no_nft",
             "Сетевая защита включена, но на станции нет nftables: правила не действуют",
             level="error",
+            recovery_managed=True,
         )  # fmt: skip
     else:
         events_service.resolve(db, "fw_no_nft")
@@ -350,7 +355,7 @@ def check_ast_wait(db: Session) -> None:
     if res == "expired":
         events_service.emit(db, "apply", "ast_wait_expired",
                             "Версия Asterisk не включена: за 30 минут разговоры не закончились",
-                            level="warning")  # fmt: skip
+                            level="warning", recovery_managed=True)  # fmt: skip
     elif res.startswith("failed:"):
         events_service.emit(
             db,
@@ -358,6 +363,7 @@ def check_ast_wait(db: Session) -> None:
             "ast_wait_expired",
             f"Версия Asterisk не включена: {res[7:][:150]}",
             level="warning",
+            recovery_managed=True,
         )
     elif res == "started":
         events_service.resolve(db, "ast_wait_expired")
@@ -372,6 +378,7 @@ def check_transcribe(db: Session) -> None:
             "transcribe_not_ready",
             f"Расшифровка включена, но не работает: {reason}",
             level="warning",
+            recovery_managed=True,
         )
     else:
         events_service.resolve(db, "transcribe_not_ready")
@@ -398,6 +405,7 @@ def check_cluster(db: Session) -> None:
                 db, "ha", "ha_peer_lost",
                 f"Нет связи с соседним узлом {st.get('peer_address', '')}: резерва сейчас нет",
                 level="error", details={"peer_address": st.get("peer_address")},
+                recovery_managed=True,
             )  # fmt: skip
         return
     _peer_bad[0] = 0
@@ -415,12 +423,14 @@ def check_cluster(db: Session) -> None:
             "ha_replication_lag",
             "Резервная база не получает изменения: репликация не работает",
             level="error",
+            recovery_managed=True,
         )
     elif lag_b > LAG_BYTES or lag_s > LAG_SECONDS:
         events_service.emit(
             db, "ha", "ha_replication_lag",
             f"Резервная база отстаёт: {int(lag_b) >> 20} МБ, {int(lag_s)} с", level="warning",
             details={"bytes": int(lag_b), "seconds": int(lag_s)},
+            recovery_managed=True,
         )  # fmt: skip
     else:
         events_service.resolve(db, "ha_replication_lag")
@@ -467,7 +477,8 @@ def check_phones(db: Session) -> None:
     del _reg_hist[: max(0, len(_reg_hist) - 2 * HIST_SECONDS // INTERVAL)]
     drop = int(get_setting(db, "monitoring.phones_drop_percent"))
     mass = db.scalar(
-        select(Event).where(Event.code == "phones_mass_drop", Event.resolved_at.is_(None))
+        select(Event).where(Event.code == "phones_mass_drop",
+                            or_(Event.resolved_at.is_(None), Event.suppressed.is_(True)))
     )
     if drop > 0:
         peak = max((n for t, n in _reg_hist if mono - t <= HIST_SECONDS), default=0)
@@ -477,6 +488,7 @@ def check_phones(db: Session) -> None:
                 f"Пропала регистрация у {peak - count} из {peak} телефонов за 5 минут "
                 "(похоже на сбой сети, коммутатора или питания)",
                 level="error", details={"peak": peak, "now": count},
+                recovery_managed=True,
             )  # fmt: skip
         elif mass is not None:
             was = int((mass.details or {}).get("peak") or 0)
@@ -509,6 +521,7 @@ def check_phones(db: Session) -> None:
             f"{f'{hours} ч' if hours else f'{int((now - seen).total_seconds() // 60)} мин'}",
             level="warning", dedupe_key=number,
             details={"number": number, "seen_at": seen.isoformat()},
+            recovery_managed=True,
         )  # fmt: skip
 
 
@@ -535,7 +548,7 @@ def check_time(db: Session) -> None:
             reason = f"часы расходятся с эталоном на {off:.0f} с"
     if reason:
         events_service.emit(db, "system", "time_unsynced", f"Время станции: {reason}",
-                            level="warning")  # fmt: skip
+                            level="warning", recovery_managed=True)  # fmt: skip
     else:
         events_service.resolve(db, "time_unsynced")
 

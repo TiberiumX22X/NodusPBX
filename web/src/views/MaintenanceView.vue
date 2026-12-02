@@ -1,8 +1,8 @@
 <template>
   <header class="head">
     <div>
-      <h1>Обслуживание</h1>
-      <div class="muted sub">Журналы, трассировка SIP, сеть и время ОС, службы, запросы Asterisk, обновление и сертификаты</div>
+      <h1>Диагностика и службы</h1>
+      <div class="muted sub">Журналы, трассировка SIP, службы, запросы Asterisk, ресурсы и отчёт для поддержки</div>
     </div>
   </header>
   <div class="tabs" role="tablist">
@@ -41,12 +41,8 @@
 
   <SyslogPanel v-if="tab === 'log'" />
 
-  <UpdateTab v-if="tab === 'update'" />
-  <CertsTab v-if="tab === 'certs'" />
-  <OsTab v-if="tab === 'os'" />
   <ServicesTab v-if="tab === 'services'" />
   <AsteriskTab v-if="tab === 'asterisk'" />
-  <ConfigTab v-if="tab === 'config'" />
   <ResourcesTab v-if="tab === 'resources'" />
 
   <section v-if="tab === 'support'" class="panel" aria-label="Отчёт для поддержки">
@@ -98,13 +94,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, type SipMsg, type TraceState } from "../api";
-import UpdateTab from "./UpdateTab.vue";
-import CertsTab from "./CertsTab.vue";
-import OsTab from "./OsTab.vue";
 import ServicesTab from "./ServicesTab.vue";
 import SyslogPanel from "../components/SyslogPanel.vue";
 import AsteriskTab from "./AsteriskTab.vue";
-import ConfigTab from "./ConfigTab.vue";
 import ResourcesTab from "./ResourcesTab.vue";
 
 const TAB_TIPS: Record<string, string> = {
@@ -119,7 +111,7 @@ const TAB_TIPS: Record<string, string> = {
   support: "Один файл с состоянием станции и журналами для поддержки, без паролей",
   update: "Обновление станции файлом, откат к прежней версии и состояние последней операции",
 };
-const TABS = [{ id: "log", label: "Журнал" }, { id: "trace", label: "Трассировка SIP" }, { id: "update", label: "Обновление" }, { id: "certs", label: "Сертификаты" }, { id: "os", label: "Система (ОС)" }, { id: "services", label: "Службы" }, { id: "asterisk", label: "Asterisk" }, { id: "resources", label: "Ресурсы" }, { id: "config", label: "Конфигурация" }, { id: "support", label: "Для поддержки" }];
+const TABS = [{ id: "log", label: "Журнал" }, { id: "trace", label: "Трассировка SIP" }, { id: "services", label: "Службы" }, { id: "asterisk", label: "Asterisk" }, { id: "resources", label: "Ресурсы" }, { id: "support", label: "Для поддержки" }];
 const LEVELS = ["ERROR", "WARNING", "NOTICE", "VERBOSE", "DEBUG"];
 const tab = ref("log");
 const error = ref("");

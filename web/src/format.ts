@@ -7,3 +7,6 @@ export const when = (iso: string): string =>
 /** Полная дата и время; пустое значение — пустая строка. */
 export const whenFull = (iso: string | null | undefined): string =>
   (iso ? new Date(iso).toLocaleString("ru-RU") : "");
+
+/** Календарная дата без преобразования часового пояса: YYYY-MM-DD → DD.MM.YYYY. */
+export const dateOnly = (iso: string): string => iso.split("-").reverse().join(".");

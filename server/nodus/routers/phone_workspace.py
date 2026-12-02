@@ -347,7 +347,10 @@ def parse_assignment(
     rows = phones.parse_device_csv(body.text)
     if len(rows) > 100:
         raise HTTPException(422, "За один раз не больше 100 телефонов")
-    models = {m.name.casefold(): m.id for m in ctx.db.scalars(select(PhoneModel))}
+    models = {
+        m.name.casefold(): m.id
+        for m in ctx.db.scalars(select(PhoneModel).where(PhoneModel.is_deleted.is_(False)))
+    }
     profiles = {p.name.casefold(): p.id for p in ctx.db.scalars(select(PhoneProfile))}
     exts = {
         e.number: e.id
@@ -422,7 +425,9 @@ def batch_token(ctx: Ctx, body: BatchIn, rows: list[Device]) -> str:
         ],
         "models": [
             (m.id, str(m.updated_at))
-            for m in ctx.db.scalars(select(PhoneModel).order_by(PhoneModel.id))
+            for m in ctx.db.scalars(
+                select(PhoneModel).where(PhoneModel.is_deleted.is_(False)).order_by(PhoneModel.id)
+            )
         ],
         "profiles": [
             (p.id, str(p.updated_at))
@@ -548,12 +553,12 @@ def replace(did: int, body: ReplaceIn, ctx: Ctx = Depends(edit)) -> dict[str, An
     if target and (target.extension_id or target.extension2_id):
         raise HTTPException(409, "Новый аппарат уже назначен")
     model = ctx.db.get(PhoneModel, body.model_id)
-    if not model:
+    if not model or model.is_deleted:
         raise HTTPException(422, "Модель не найдена")
     data = device_body(ctx, old)
     same_model = old.model_id == model.id
     modules = old.modules if same_model else 0
-    limit = model.key_count + phone_catalog.KEYS_PER_MODULE * modules
+    limit = phone_catalog.key_limit(model, modules)
     incompatible = [k for k in data["keys"] if k["position"] > limit]
     token = hashlib.sha256(
         json.dumps(

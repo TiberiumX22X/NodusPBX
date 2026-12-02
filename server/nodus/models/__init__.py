@@ -1,5 +1,6 @@
 from nodus.models.access import (
     AuditLog,
+    PasswordRecovery,
     Permission,
     Role,
     RolePermission,
@@ -27,6 +28,12 @@ from nodus.models.callflow import (
     ScheduleHoliday,
 )
 from nodus.models.calls import Cdr, Recording, RecordingAccessLog, RecordingTarget
+from nodus.models.conferences import (
+    ConferenceLeg,
+    ConferenceRun,
+    ConferenceSchedule,
+    ConferenceTemplate,
+)
 from nodus.models.events import Event, NotificationChannel
 from nodus.models.forwarding import CallForward
 from nodus.models.numbering import (
@@ -130,6 +137,10 @@ __all__ = [
     "ConferenceGroupMember",
     "ConferenceModerator",
     "ConferenceRoom",
+    "ConferenceLeg",
+    "ConferenceRun",
+    "ConferenceSchedule",
+    "ConferenceTemplate",
     "DeviceKey",
     "KeyTemplate",
     "KeyTemplateItem",
@@ -168,6 +179,7 @@ __all__ = [
     "NumberRange",
     "OutboundRoute",
     "Permission",
+    "PasswordRecovery",
     "Role",
     "RolePermission",
     "Session",

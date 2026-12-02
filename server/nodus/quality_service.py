@@ -152,6 +152,7 @@ def check(db: Session) -> int:
             events_service.emit(
                 db, "quality", "call_quality", f"Плохая связь: {label} ({n} звонков за час)",
                 level="warning", dedupe_key=w, details={"who": w, "bad_calls": n, **t},
+                recovery_managed=True,
             )  # fmt: skip
             opened += 1
     for w in seen:

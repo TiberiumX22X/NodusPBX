@@ -1,0 +1,24 @@
+[Unit]
+Description=NodusPBX: HTTP-автонастройка телефонов
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=simple
+User=nodus
+Group=nodus
+EnvironmentFile=@ETC@/nodus.env
+EnvironmentFile=-@ETC@/provision.env
+Environment=NODUS_ENV_FILE=@ETC@/nodus.env
+WorkingDirectory=@PREFIX@/app
+ExecStartPre=+@PREFIX@/venv/bin/python -m nodus.cli provision-sync
+ExecStart=@PREFIX@/venv/bin/uvicorn nodus.provision_app:app --host ${NODUS_HOST} --port ${NODUS_PROVISION_PORT} --no-proxy-headers
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

@@ -4,17 +4,22 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.orm import Session
 
 from nodus.models import (
     DialDirection,
+    DialProfile,
     DialRule,
     Extension,
     ExtensionGroup,
     Group,
     NumberRange,
 )
+
+
+def write_lock(db: Session) -> None:
+    db.execute(text("SELECT pg_advisory_xact_lock(207006, 0)"))
 
 
 def in_any_range(db: Session, number: str, *, skip_range_id: int | None = None) -> bool:
@@ -112,20 +117,75 @@ def effective_profile_ids(db: Session, ext: Extension) -> list[int]:
     return sorted(rows)
 
 
-def check_call(db: Session, caller_number: str, dialled: str) -> dict[str, Any]:
+def check_call(
+    db: Session,
+    caller_number: str,
+    dialled: str,
+    *,
+    explain: bool = False,
+) -> dict[str, Any]:
+    trace: list[dict[str, str]] = []
+
+    def result(allowed: bool, reason: str, **details: Any) -> dict[str, Any]:
+        value = {**details, "allowed": allowed, "reason": reason}
+        if explain:
+            value["trace"] = [*trace, {"title": "Результат прав", "detail": reason}]
+        return value
+
     ext = db.scalar(
         select(Extension).where(Extension.number == caller_number, Extension.is_deleted.is_(False))
     )
     if ext is None:
-        return {"allowed": False, "reason": "Звонящего номера нет в системе"}
+        return result(False, "Звонящего номера нет в системе")
     if ext.status != "active":
-        return {"allowed": False, "reason": "Номер отключён"}
+        return result(False, "Номер отключён")
+    trace.append({"title": "Звонящий", "detail": f"{ext.number} · {ext.name}"})
     direction = classify(db, dialled)
     profiles = effective_profile_ids(db, ext)
     out: dict[str, Any] = {
         "direction": direction.name if direction else None,
         "profile_ids": profiles,
     }
+    if explain:
+        selected = list(db.scalars(select(DialProfile).where(DialProfile.id.in_(profiles))))
+        out["profiles"] = [{"id": p.id, "name": p.name} for p in selected]
+        source = (
+            "личный профиль" if ext.profile_id else "профили групп" if profiles else "без профиля"
+        )
+        out["profile_source"] = source
+        trace.append(
+            {
+                "title": "Источник прав",
+                "detail": source
+                + ": "
+                + (", ".join(p.name for p in selected) or "только внутренние по умолчанию"),
+            }
+        )
+        candidates = [
+            {"name": d.name, "prefix": pre}
+            for d in db.scalars(select(DialDirection))
+            if d.kind == "prefix"
+            for pre in d.prefixes or []
+            if pre and dialled.startswith(pre)
+        ]
+        candidates.sort(key=lambda row: -len(row["prefix"]))
+        out["candidates"] = candidates
+        prefix = next(
+            (c["prefix"] for c in candidates if direction and c["name"] == direction.name), None
+        )
+        detail = (
+            "Внутренний диапазон имеет приоритет"
+            if direction and direction.kind == "internal"
+            else f"Самый длинный префикс: {prefix}"
+            if prefix
+            else "Совпадений не найдено"
+        )
+        trace.append(
+            {
+                "title": "Направление",
+                "detail": f"{direction.name}: {detail}" if direction else detail,
+            }
+        )
 
     exc = list(
         db.scalars(
@@ -135,21 +195,41 @@ def check_call(db: Session, caller_number: str, dialled: str) -> dict[str, Any]:
             )
         )
     )
-    matching = [r for r in exc if dialled.startswith(r.pattern or "\0")]
+    matching = [
+        r
+        for r in exc
+        if (
+            dialled == r.pattern
+            if r.match_type == "exact"
+            else dialled.startswith(r.pattern or "\0")
+        )
+    ]
     if matching:
         best = max(
-            matching, key=lambda r: (len(r.pattern or ""), r.profile_id is not None, not r.allow)
+            matching,
+            key=lambda r: (
+                len(r.pattern or ""),
+                r.match_type == "exact",
+                r.profile_id is not None,
+                not r.allow,
+            ),
         )
         scope = "для всех" if best.profile_id is None else "для профиля"
-        verb = "всегда разрешено" if best.allow else "всегда запрещено"
-        return {
-            **out,
-            "allowed": best.allow,
-            "reason": f"Исключение {best.pattern}: {verb} ({scope})",
-        }
+        verb = "разрешено" if best.allow else "запрещено"
+        if explain:
+            trace.append(
+                {
+                    "title": "Исключение",
+                    "detail": f"{best.pattern} · "
+                    f"{'точный номер' if best.match_type == 'exact' else 'начинается с'} · {scope}",
+                }
+            )
+        return result(best.allow, f"Исключение {best.pattern}: {verb} ({scope})", **out)
+
+    trace.append({"title": "Исключения", "detail": "Подходящих исключений нет"})
 
     if direction is None:
-        return {**out, "allowed": False, "reason": "Направление набора не определено"}
+        return result(False, "Направление набора не определено", **out)
     if not profiles:
         ok = direction.kind == "internal"
         why = (
@@ -157,7 +237,7 @@ def check_call(db: Session, caller_number: str, dialled: str) -> dict[str, Any]:
             if ok
             else ("Профиль не назначен: разрешены только внутренние звонки")
         )
-        return {**out, "allowed": ok, "reason": why}
+        return result(ok, why, **out)
     cells = {
         r.profile_id: r.allow
         for r in db.scalars(
@@ -167,9 +247,42 @@ def check_call(db: Session, caller_number: str, dialled: str) -> dict[str, Any]:
         )
     }
     ok = all(cells.get(p) is True for p in profiles)
-    return {
+    if explain:
+        trace.extend(
+            {
+                "title": p.name,
+                "detail": "Разрешает"
+                if cells.get(p.id) is True
+                else "Запрещает (включая незаданную клетку)",
+            }
+            for p in selected
+        )
+    return result(
+        ok,
+        f"Направление «{direction.name}»: " + ("разрешено" if ok else "запрещено профилем"),
         **out,
-        "allowed": ok,
-        "reason": f"Направление «{direction.name}»: "
-        + ("разрешено" if ok else "запрещено профилем"),
-    }
+    )
+
+
+def effective_max_duration(db: Session, caller: str | None = None) -> int:
+    from nodus.settings_store import get_setting
+
+    limits = [int(get_setting(db, "calls.max_duration_seconds"))]
+    ext = (
+        db.scalar(
+            select(Extension).where(Extension.number == caller, Extension.is_deleted.is_(False))
+        )
+        if caller
+        else None
+    )
+    if ext:
+        limits.extend(
+            v
+            for v in db.scalars(
+                select(DialProfile.max_call_seconds).where(
+                    DialProfile.id.in_(effective_profile_ids(db, ext))
+                )
+            )
+            if v is not None
+        )
+    return min((v for v in limits if v > 0), default=0)

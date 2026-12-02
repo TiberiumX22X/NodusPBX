@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 
 from nodus import dispatch_service as ds
@@ -19,23 +19,42 @@ use = require_permission("dispatcher.use")
 
 @router.get("/state")
 def state(ext: str = Query(""), ctx: Ctx = Depends(use)) -> dict[str, Any]:
-    return {"board": ds.board(ctx.db), "calls": ds.my_calls(ctx.db, ext) if ext else []}
+    from nodus import dispatch_live
+    from nodus import wallboard_service as board_service
+
+    rows = dispatch_live.snapshot(ds.ami_factory)
+    if rows is not None:
+        result = dispatch_live.state(ctx.db, ext, rows)
+    else:
+        result = {"board": ds.board(ctx.db), "calls": ds.my_calls(ctx.db, ext) if ext else [],
+                  "live": False}
+    connections = board_service.conversations(rows or [], result["board"])
+    board_service.enrich(result["board"], connections, board_service.usage(ctx.db))
+    result.update(connections=connections, usage_period_days=board_service.PERIOD_DAYS)
+    return result
 
 
 @router.get("/directory")
 def directory(q: str = Query("", max_length=100), ctx: Ctx = Depends(use)) -> list[dict[str, Any]]:
-    return ds.directory_search(ctx.db, q)
+    from nodus import dispatch_live
+
+    rows = dispatch_live.snapshot(ds.ami_factory)
+    states = None if rows is None else {
+        b["number"]: b for b in dispatch_live.state(ctx.db, "", rows)["board"]
+    }
+    return ds.directory_search(ctx.db, q, states)
 
 
 class TransferIn(BaseModel):
     ext: str
     target: str
+    channel: str = Field(default="", max_length=200)
 
 
 @router.post("/transfer")
 def transfer(body: TransferIn, ctx: Ctx = Depends(use)) -> dict[str, str]:
     try:
-        target = ds.transfer(ctx.db, body.ext, body.target)
+        target = ds.transfer(ctx.db, body.ext, body.target, body.channel)
     except ds.DispatchError as e:
         raise HTTPException(e.status, str(e)) from e
     details = {"ext": body.ext, "target": target}

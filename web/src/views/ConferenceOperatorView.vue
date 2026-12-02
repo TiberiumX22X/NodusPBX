@@ -1,142 +1,135 @@
 <template>
-  <div class="head">
-    <h1>Оператор конференций</h1>
-    <p class="muted">Кто сейчас в комнатах: заглушить, отключить, позвонить группе, закрыть. Обновляется само: раз в 4 секунды, а пока кому-то звоним — чаще.</p>
-  </div>
   <div v-if="error" role="alert" class="alert">{{ error }}</div>
-  <div v-if="info" role="status" class="muted">{{ info }}</div>
-  <p v-if="loaded && !rooms.length" class="muted">Комнат нет или все выключены. Комнаты создаёт администратор в разделе «Конференции».</p>
-  <div class="rooms">
-    <section v-for="r in rooms" :key="r.id" class="room" :aria-label="`Комната ${r.number}`">
-      <header>
-        <h2><span class="mono">{{ r.number }}</span> {{ r.name }}</h2>
-        <span class="pill" :class="people(r).length ? 'ok' : ''" title="Сколько человек сейчас в комнате">{{ people(r).length }} в комнате</span>
+  <p v-if="info" role="status">{{ info }}</p>
+  <div class="workspace">
+    <aside class="room-list card" aria-label="Комнаты конференций">
+      <input v-model="query" title="Найти комнату по номеру или названию" placeholder="Найти комнату" />
+      <p class="muted small">Активные комнаты сверху</p>
+      <button v-for="r in sorted" :key="r.id" :disabled="busy" :title="`Открыть комнату ${r.number} ${r.name}`" :class="['room-choice', { selected: selected === r.id }]" :aria-pressed="selected === r.id" @click="choose(r.id)">
+        <span><strong class="mono">{{ r.number }}</strong> {{ r.name }}</span>
+        <small :class="{ active: peopleOf(r.id).length }">{{ live[r.id]?.error ? 'Нет связи' : live[r.id] ? `${peopleOf(r.id).length} участников` : 'Загрузка…' }}</small>
+      </button>
+      <p v-if="loaded && !rooms.length" class="muted">Нет включённых комнат. Создайте комнату на вкладке «Комнаты».</p>
+      <p v-else-if="loaded && !sorted.length" class="muted">Комната не найдена</p>
+    </aside>
+    <section v-if="room" class="room-detail card">
+      <header class="room-head">
+        <div><h2>{{ room.number }} · {{ room.name }}</h2><p class="muted">Подключены {{ people.length }} / {{ room.max_participants }} · Звоним {{ ringing.length }} · Не подключены {{ absent.length - ringing.length }}</p></div>
+        <span class="muted small">{{ live[selected]?.updated ? `Обновлено ${new Date(live[selected]!.updated).toLocaleTimeString('ru-RU')}` : 'Получаем состояние…' }}</span>
       </header>
-      <ul v-if="people(r).length" class="who">
-        <li v-for="p in people(r)" :key="p.channel">
-          <span class="mono">{{ p.number }}</span>
-          <span class="nm">{{ p.name || "—" }}<small v-if="p.moderator"> · модератор</small></span>
-          <span class="st" :class="{ off: p.muted }">{{ p.muted ? "без звука" : "говорит" }}</span>
-          <button :title="p.muted ? `Вернуть звук участнику ${p.number}` : `Отключить микрофон участника ${p.number}; слышать он продолжит`" :class="['mini', 'tog', p.muted ? 'unmute' : 'mute']" @click="act(r, 'mute', { channel: p.channel, muted: !p.muted })">{{ p.muted ? "Включить звук" : "Заглушить" }}</button>
-          <button :title="`Отключить ${p.number} от конференции: он выйдет из комнаты`" class="mini danger" @click="act(r, 'kick', { channel: p.channel })">Отключить</button>
-        </li>
-      </ul>
-      <p v-else class="muted">В комнате никого нет</p>
-      <ul v-if="absentOf(r).length" class="who absent">
-        <li v-for="a in absentOf(r)" :key="a.number">
-          <span class="mono">{{ a.number }}</span>
-          <span class="nm">{{ a.name || "—" }}</span>
-          <span class="st" :class="ringing(a) ? 'ring' : 'off'">{{ ringing(a) ? "звоним…" : a.status }}</span>
-          <button :title="ringing(a) ? `Звонок на ${a.number} ещё идёт; можно набрать повторно` : `Позвонить на ${a.number} ещё раз и соединить с комнатой`" :class="['mini', 'redial', { wait: ringing(a) }]" @click="callAgain(r, a.number)">{{ ringing(a) ? "Ещё раз" : "Перезвонить" }}</button>
-        </li>
-      </ul>
-      <footer class="row">
-        <select :title="`Группа, которую нужно вызвать в комнату ${r.number}`" v-model.number="pick[r.id]" :aria-label="`Группа для комнаты ${r.number}`">
-          <option :value="0">Группа участников…</option>
-          <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.name }} ({{ g.members.length }})</option>
-        </select>
-        <button :title="`Вызвать всех участников выбранной группы в комнату ${r.number}`" :disabled="!pick[r.id]" @click="invite(r)">Позвонить группе</button>
-        <button :title="`Завершить конференцию ${r.number}: все участники будут отключены`" class="danger end" :disabled="!people(r).length" @click="endAll(r)">Закрыть</button>
-      </footer>
+      <p v-if="live[selected]?.error" role="alert" class="alert">Нет актуального состояния: {{ live[selected]?.error }}. Команды временно недоступны.</p>
+      <div class="toolbar">
+        <button title="Выключить микрофоны обычных участников, не меняя микрофоны ведущих" :disabled="blocked || !people.some(p => !p.moderator && !p.muted)" @click="muteAudience">Выключить микрофоны, кроме ведущих</button>
+        <button title="Повторить вызов неответившим и занятым; исключить уже вызванных, отказавшихся и недоступных" :disabled="blocked || !retryCount" @click="retry">Перезвонить неответившим ({{ retryCount }})</button>
+        <button title="Отменить ожидающие приглашения, сохранив текущий разговор" :disabled="blocked || !ringing.length" @click="cancelInvites">Отменить приглашения</button>
+      </div>
+      <ConferenceParticipants :people="people" :blocked="blocked" @mute="p => act('mute', {channel:p.channel,muted:!p.muted})" @kick="kick" />
+      <details v-if="absent.length" open class="absent"><summary>Приглашённые вне комнаты ({{ absent.length }})</summary>
+        <div v-for="a in absent" :key="a.number" class="absent-row"><span><strong>{{ a.number }}</strong> {{ a.name }}</span><span>{{ a.status === 'вызов идёт' ? 'Звоним…' : a.status }}</span><button :title="`Снова пригласить ${a.number} в комнату`" :disabled="blocked || a.status === 'вызов идёт'" @click="callAgain(a.number)">Перезвонить</button></div>
+      </details>
+      <section class="invite-panel" aria-label="Приглашение участников">
+        <h3>Пригласить сотрудников</h3>
+        <form class="single-invite" @submit.prevent="inviteNumber">
+          <label class="field">Пригласить один номер<input v-model="singleNumber" title="Внутренний номер зарегистрированного добавочного, например 7002" placeholder="Например, 7002" inputmode="numeric" pattern="[0-9]{1,32}" maxlength="32" required :disabled="busy" /></label>
+          <label class="single-muted"><input v-model="singleMuted" type="checkbox" title="Пригласить этого участника с выключенным микрофоном" :disabled="busy" /> Войти с выключенным микрофоном</label>
+          <button class="primary" title="Позвонить указанному внутреннему номеру и подключить его к текущей комнате" :disabled="blocked || !knownNumber">Пригласить номер</button>
+          <small v-if="singleNumber.trim() && !knownNumber" class="muted">Такой внутренний номер не найден. Используйте добавочный станции.</small>
+        </form>
+        <div class="group-call"><select v-model.number="group" title="Выбрать сохранённую группу участников"><option :value="0">Выберите группу…</option><option v-for="g in groups" :key="g.id" :value="g.id">{{ g.name }} · {{ g.members.length }} чел.</option></select><button title="Позвонить выбранной группе; повторные вызовы уже приглашённых не отправляются" :disabled="blocked || !group" @click="callGroup">Позвонить группе</button></div>
+        <ConferenceMemberPicker v-model="chosen" :members="directory" :disabled="busy" />
+        <div class="toolbar"><button class="primary" title="Позвонить выбранным сотрудникам и подключить ответивших к комнате" :disabled="blocked || !chosen.length" @click="inviteChosen">Пригласить выбранных ({{ chosen.length }})</button><button title="Сохранить выбранный состав и комнату как шаблон запуска" :disabled="busy || !chosen.length" @click="emit('template', room.id, [...chosen])">Сохранить как шаблон</button></div>
+      </section>
+      <footer class="room-footer"><span class="muted">{{ room.record ? 'Запись включена в настройках комнаты' : 'Запись выключена' }}</span><button class="danger" title="Отключить всех участников и отменить ожидающие приглашения" :disabled="blocked || (!people.length && !ringing.length)" @click="endAll">Завершить конференцию</button></footer>
     </section>
+    <section v-else class="card muted">Выберите комнату для управления конференцией</section>
   </div>
 </template>
-
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, reactive, ref } from "vue";
-import { api, type ConfGroupRow, type ConfPerson, type RoomRow } from "../api";
-
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { api, type ConfGroupRow, type ConfPerson, type RoomRow } from '../api';
+import ConferenceMemberPicker from '../components/ConferenceMemberPicker.vue';
+import ConferenceParticipants from '../components/ConferenceParticipants.vue';
+import type { ConferenceMember } from '../conferences';
+const props = defineProps<{ roomId?: number }>();
+const emit = defineEmits<{ template: [roomId: number, members: number[]] }>();
 interface Absent { number: string; name: string; status: string }
-const rooms = ref<RoomRow[]>([]);
-const groups = ref<ConfGroupRow[]>([]);
-const live = reactive<Record<number, { people: ConfPerson[]; absent: Absent[] }>>({});
-const pick = reactive<Record<number, number>>({});
-const error = ref("");
-const info = ref("");
-const loaded = ref(false);
-let timer: number | undefined;
-
-const people = (r: RoomRow) => live[r.id]?.people ?? [];
-const ringing = (a: Absent) => a.status === "вызов идёт";
-const absentOf = (r: RoomRow) => live[r.id]?.absent ?? [];
-
+interface Live { people: ConfPerson[]; absent: Absent[]; updated: number; error: string }
+const rooms = ref<RoomRow[]>([]), groups = ref<ConfGroupRow[]>([]), directory = ref<ConferenceMember[]>([]);
+const selected = ref(0), query = ref(''), group = ref(0), chosen = ref<number[]>([]);
+const singleNumber=ref(''),singleMuted=ref(false);
+const knownNumber=computed(()=>directory.value.some(e=>e.number===singleNumber.value.trim()));
+const live = reactive<Record<number, Live>>({});
+const busy = ref(false), loaded = ref(false), error = ref(''), info = ref('');
+let stopped = false, timer: number | undefined, refreshPromise: Promise<void> | undefined;
+const room = computed(() => rooms.value.find(r => r.id === selected.value));
+const peopleOf = (id: number) => live[id]?.people ?? [];
+const people = computed(() => peopleOf(selected.value));
+const absent = computed(() => live[selected.value]?.absent ?? []);
+const ringing = computed(() => absent.value.filter(a => a.status === 'вызов идёт'));
+const retryCount = computed(() => absent.value.filter(a => ['не ответил', 'занято', 'не удалось дозвониться'].includes(a.status)).length);
+const blocked = computed(() => busy.value || !live[selected.value] || !!live[selected.value]?.error);
+const sorted = computed(() => rooms.value.filter(r => `${r.number} ${r.name}`.toLowerCase().includes(query.value.toLowerCase())).sort((a,b) => Number(!!peopleOf(b.id).length) - Number(!!peopleOf(a.id).length) || a.number.localeCompare(b.number, 'ru', {numeric:true})));
+const duration = (s: number) => `${Math.floor(s / 60)} мин ${s % 60} с`;
+function choose(id: number) { singleNumber.value=''; singleMuted.value=false; selected.value = id; chosen.value = []; group.value = 0; info.value = ''; }
+watch(() => props.roomId, id => { if (id) choose(id); });
 async function refresh() {
-  try {
-    for (const r of rooms.value) {
-      const d = await api<{ participants: ConfPerson[]; absent: Absent[] }>("GET", `/api/conference-rooms/${r.id}/live`);
-      live[r.id] = { people: d.participants, absent: d.absent ?? [] };
-    }
-    error.value = "";
-  } catch (e) {
-    error.value = (e as Error).message;
-  }
+  if (refreshPromise) return refreshPromise;
+  refreshPromise = (async () => {
+    const pending = [...rooms.value];
+    await Promise.all(Array.from({length: Math.min(4, pending.length)}, async () => {
+      while (!stopped && pending.length) {
+        const r = pending.shift()!;
+        try {
+          const d = await api<{participants: ConfPerson[]; absent: Absent[]}>('GET', `/api/conference-rooms/${r.id}/live`);
+          if (!stopped) live[r.id] = {people: d.participants, absent: d.absent ?? [], updated: Date.now(), error: ''};
+        } catch (e) { if (!stopped) live[r.id] = {people: live[r.id]?.people ?? [], absent: live[r.id]?.absent ?? [], updated: live[r.id]?.updated ?? 0, error: (e as Error).message}; }
+      }
+    }));
+  })().finally(() => { refreshPromise = undefined; });
+  return refreshPromise;
 }
-async function load() {
-  try {
-    rooms.value = (await api<RoomRow[]>("GET", "/api/conference-rooms")).filter((r) => r.enabled);
-    groups.value = await api<ConfGroupRow[]>("GET", "/api/conference-groups");
-  } catch (e) {
-    error.value = (e as Error).message;
-  }
-  loaded.value = true;
-  await refresh();
+async function act(path: string, body?: object) {
+  if (blocked.value || !room.value) return null;
+  busy.value = true; error.value = ''; info.value = '';
+  const rid = room.value.id;
+  try { return await api<Record<string, number>>('POST', `/api/conference-rooms/${rid}/${path}`, body); }
+  catch(e) { error.value = (e as Error).message; return null; }
+  finally { if (refreshPromise) await refreshPromise; await refresh(); busy.value = false; }
 }
-async function act(r: RoomRow, path: string, body?: object) {
-  error.value = "";
-  info.value = "";
-  try {
-    return await api<Record<string, number>>("POST", `/api/conference-rooms/${r.id}/${path}`, body);
-  } catch (e) {
-    error.value = (e as Error).message;
-    return null;
-  } finally {
-    await refresh();
-  }
-}
-async function endAll(r: RoomRow) {
-  if (!confirm(`Отключить всех участников и закрыть конференцию ${r.number}?`)) return;
-  await act(r, "end");
-}
-async function callAgain(r: RoomRow, number: string) {
-  const res = await act(r, "call", { number });
-  if (res) info.value = res.called ? `Звоним на ${number}` : `${number} уже в комнате`;
-}
-async function invite(r: RoomRow) {
-  const res = await act(r, "invite", { group_id: pick[r.id] });
-  if (res) info.value = `Звонок идёт: ${res.called}, уже в комнате: ${res.already_in}, не удалось: ${res.failed}`;
-}
-// пока кому-то звоним — опрашиваем чаще, чтобы оператор сразу видел, что человек не взял трубку
-const anyRinging = () => rooms.value.some((r) => absentOf(r).some(ringing));
-function schedule() {
-  timer = window.setTimeout(async () => {
-    await refresh();
-    schedule();
-  }, anyRinging() ? 1500 : 4000);
-}
+function report(r: Record<string, number> | null) { if (r) info.value = `Приглашений отправлено: ${r.called}. Уже подключены или вызваны: ${r.already_in}. Не отправлено: ${r.failed}.`; }
+async function inviteNumber(){if(!knownNumber.value)return;const r=await act('call',{number:singleNumber.value.trim(),start_muted:singleMuted.value});report(r);if(r)singleNumber.value='';}
+async function callGroup() { report(await act('invite', {group_id: group.value})); }
+async function callAgain(number: string) { report(await act('call', {number})); }
+async function inviteChosen() { const r = await act('invite-members', {member_ids: chosen.value}); report(r); if (r) chosen.value = []; }
+async function retry() { if (confirm(`Повторить приглашения неответившим и занятым (${retryCount.value})?`)) report(await act('retry')); }
+async function kick(p: ConfPerson) { if (confirm(`Отключить ${p.number} ${p.name} от конференции?`)) await act('kick', {channel:p.channel}); }
+async function muteAudience() { if (!confirm('Выключить микрофоны всем, кроме ведущих?')) return; const r = await act('mute-audience'); if (r) info.value = `Микрофонов выключено: ${r.changed}; не удалось: ${r.failed}`; }
+async function cancelInvites() { if (confirm('Отменить ожидающие приглашения? Текущий разговор продолжится.')) { const r = await act('cancel-invites'); if (r) info.value = `Приглашений отменено: ${r.cancelled}`; } }
+async function endAll() { if (confirm(`Завершить конференцию ${room.value?.number}? Все участники будут отключены, ожидающие приглашения отменены.`)) { const r = await act('end'); if (r) info.value = `Конференция завершена. Отключено: ${r.kicked}`; } }
+function schedule() { if (stopped) return; timer = window.setTimeout(async () => { await refresh(); schedule(); }, Object.values(live).some(r => r.absent.some(a => a.status === 'вызов идёт')) ? 1500 : 4000); }
 onMounted(async () => {
-  await load();
-  schedule();
+  try { const [r,g,d] = await Promise.all([api<RoomRow[]>('GET','/api/conference-rooms'), api<ConfGroupRow[]>('GET','/api/conference-groups'), api<ConferenceMember[]>('GET','/api/conference-directory')]); if (stopped) return; rooms.value = r.filter(r => r.enabled); groups.value = g; directory.value = d; selected.value = rooms.value.some(r => r.id === props.roomId) ? props.roomId! : rooms.value[0]?.id ?? 0; await refresh(); }
+  catch(e) { error.value = (e as Error).message; }
+  loaded.value = true; schedule();
 });
-onBeforeUnmount(() => window.clearTimeout(timer));
+onBeforeUnmount(() => { stopped = true; window.clearTimeout(timer); });
 </script>
-
 <style scoped>
-.rooms { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); gap: 16px; }
-.room { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); padding: 16px; display: flex; flex-direction: column; gap: 12px; }
-.room header { display: flex; justify-content: space-between; gap: 8px; align-items: center; flex-wrap: wrap; }
-.room h2 { margin: 0; font-size: 1.1rem; }
-.who { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.who li { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.who .nm { flex: 1 1 120px; min-width: 0; overflow-wrap: anywhere; }
-.who .st { color: var(--ok, inherit); }
-.who .st.off, .absent .st { color: var(--muted); }
-.st.ring { color: var(--amber); font-weight: 600; }
-.tog { color: #fff; border-color: transparent; font-weight: 600; }
-.tog.mute { background: var(--amber); color: #3a2503; }
-.tog.unmute { background: var(--ok); }
-.redial { background: var(--primary); color: var(--on-primary); border-color: transparent; font-weight: 600; }
-.redial.wait { background: var(--soft); color: var(--head); border-color: var(--border); }
-.absent { border-top: 1px dashed var(--border); padding-top: 8px; }
-.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: auto; }
-.row .end { margin-left: auto; }
+.workspace { display: grid; grid-template-columns: minmax(190px, 250px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.room-list { display: grid; gap: 6px; padding: 12px; }
+.room-list input { width: 100%; }
+.room-choice { text-align: left; display: grid; gap: 5px; padding: 10px; background: transparent; }
+.room-choice.selected { border-color: var(--primary); background: var(--soft); }
+.room-choice small { color: var(--muted); }.room-choice .active { color: var(--ok); }
+.room-detail { padding: 20px; min-width: 0; }
+.room-head, .room-footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
+h2 { margin: 0; }.room-head p { margin: 8px 0 14px; }
+.toolbar, .actions, .group-call { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.toolbar { margin: 12px 0; }.actions button { padding: 5px 8px; font-size: .85rem; }
+.invite-panel, .room-footer, .absent { border-top: 1px solid var(--border); margin-top: 18px; padding-top: 14px; }
+.invite-panel h3 { margin-top: 0; }.absent {max-height:220px;overflow:auto;}
+.single-invite{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin-bottom:18px;padding-bottom:14px;border-bottom:1px solid var(--border)}.single-invite .field{min-width:180px}.single-muted{display:flex;gap:6px;align-items:center;align-self:center;font-size:.85rem}.single-muted input{width:17px;height:17px;min-height:0}.single-invite small{width:100%}
+.absent summary { cursor: pointer; margin-bottom: 10px; }
+.absent-row { display: grid; grid-template-columns: 1fr 150px auto; gap: 10px; align-items: center; margin: 6px 0; }
+@media (max-width: 900px) { .workspace { grid-template-columns: 1fr; }.room-list { grid-template-columns: repeat(auto-fit,minmax(160px,1fr)); }.room-list > input,.room-list > p { grid-column: 1 / -1; }.absent-row { grid-template-columns: 1fr auto; }.absent-row > span:first-child { grid-column: 1 / -1; } }
 </style>

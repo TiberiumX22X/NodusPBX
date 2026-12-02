@@ -149,11 +149,11 @@ def test_materialize_writes_files_and_ssl_args(env):
     d = env.tmp / "tls"
     with Session(env.engine) as db:
         assert tls.materialize(db, d) is False
-        assert (d / "uvicorn.env").read_text() == "NODUS_SSL_ARGS=\n"
+        assert (d / "uvicorn.env").read_text() == "NODUS_PORT=8443\nNODUS_SSL_ARGS=\n"
         tls.selfsigned(db, "pbx.local", [], 30)
         db.flush()
         tls.materialize(db, d)
-        assert (d / "uvicorn.env").read_text() == "NODUS_SSL_ARGS=\n"  # HTTPS ещё выключен
+        assert (d / "uvicorn.env").read_text() == "NODUS_PORT=8443\nNODUS_SSL_ARGS=\n"
         tls.set_enabled(db, True)
         assert tls.materialize(db, d) is True
         assert (d / "key.pem").read_text().startswith("-----BEGIN PRIVATE KEY")

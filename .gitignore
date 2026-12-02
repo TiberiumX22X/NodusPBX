@@ -5,11 +5,12 @@ __pycache__/
 .ruff_cache/
 *.egg-info/
 .env
-tests_e2e/out/
-BUILD
-
-# Local development outputs and environment values
-node_modules/
-*.log
 .env.*
 !.env.example
+nodus.env
+*.pem
+*.key
+*.log
+node_modules/
+tests_e2e/out/
+BUILD

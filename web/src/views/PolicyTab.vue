@@ -15,9 +15,12 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import { api, type SettingRow } from "../api";
 
+import {useUnsavedChanges} from "../unsavedChanges";
+const emit=defineEmits<{dirty:[value:boolean]}>();
+const loaded=ref(false);
 const fields = [
   { key: "auth.password_min_length", label: "Минимальная длина пароля", unit: "символов" },
   { key: "auth.password_max_age_days", label: "Срок смены пароля (0 — без срока)", unit: "дней" },
@@ -26,7 +29,9 @@ const fields = [
   { key: "auth.session_ttl_minutes", label: "Срок жизни сессии", unit: "минут" },
 ];
 const values = reactive<Record<string, string>>({});
-const original: Record<string, string> = {};
+const original = reactive<Record<string,string>>({});
+const dirty=computed(()=>loaded.value&&fields.some(f=>(values[f.key]??"").trim()!==original[f.key]));
+useUnsavedChanges(dirty);watch(dirty,v=>emit("dirty",v));
 const error = ref("");
 const saved = ref(false);
 const busy = ref(false);
@@ -39,6 +44,7 @@ onMounted(async () => {
       values[f.key] = v;
       original[f.key] = v;
     }
+    loaded.value=true;
   } catch (e) {
     error.value = (e as Error).message;
   }

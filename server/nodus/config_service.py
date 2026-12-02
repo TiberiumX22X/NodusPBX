@@ -33,6 +33,8 @@ from nodus.models import (
     ConferenceGroupMember,
     ConferenceModerator,
     ConferenceRoom,
+    ConferenceSchedule,
+    ConferenceTemplate,
     Device,
     DeviceKey,
     DialDirection,
@@ -97,6 +99,8 @@ SECTIONS: list[tuple[str, type]] = [
     ("conference_moderators", ConferenceModerator),
     ("conference_groups", ConferenceGroup),
     ("conference_group_members", ConferenceGroupMember),
+    ("conference_templates", ConferenceTemplate),
+    ("conference_schedules", ConferenceSchedule),
     ("phone_models", PhoneModel),
     ("key_templates", KeyTemplate),
     ("key_template_items", KeyTemplateItem),
@@ -126,6 +130,8 @@ TITLES = {
     "conference_rooms": "Конференции", "conference_moderators": "Модераторы конференций",
     "conference_groups": "Группы конференций",
     "conference_group_members": "Состав групп конференций",
+    "conference_templates": "Шаблоны конференций",
+    "conference_schedules": "Расписание конференций",
     "phone_models": "Модели телефонов", "key_templates": "Шаблоны клавиш",
     "key_template_items": "Клавиши шаблонов", "devices": "Телефоны",
     "device_keys": "Клавиши телефонов",
@@ -346,6 +352,15 @@ def apply(db: Session, data: dict[str, Any]) -> dict[str, int]:
             row: dict[str, Any] = {}
             for cname, col in cols.items():
                 v = raw.get(cname)
+                if name == "dial_rules" and cname == "match_type":
+                    v = raw.get(cname) or "prefix"
+                if name == "conference_templates" and cname == "muted_member_ids":
+                    v = raw.get(cname) or []
+                if name == "conference_group_members" and cname == "start_muted":
+                    v = bool(raw.get(cname, False))
+                if name == "conference_schedules" and cname == "enabled":
+                    # Перенос конфигурации не должен самопроизвольно вызывать телефоны.
+                    v = False
                 if name in ("devices", "phone_profiles") and cname == "params":
                     from nodus.phone_profiles import validate_overrides
 

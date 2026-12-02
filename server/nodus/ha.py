@@ -27,7 +27,7 @@ import psycopg
 
 CONF_PATH = "/etc/nodus/ha.conf"
 ENV_PATH = "/etc/nodus/nodus.env"
-SERVICES = ("asterisk", "nodus-agi", "nodus")  # порядок остановки; запуск — в обратном
+SERVICES = ("asterisk", "nodus-agi", "nodus-provision", "nodus")  # запуск — в обратном
 SLOT = "nodus_standby"
 STATUS_PATH = "/run/nodus-ha/status.json"
 MARK_BEGIN, MARK_END = "# BEGIN nodus-ha", "# END nodus-ha"
@@ -1047,6 +1047,12 @@ def main(argv: list[str] | None = None) -> int:
     a = p.parse_args(argv)
     try:
         if a.cmd == "init":
+            from nodus import vip_apply
+
+            vip_state = vip_apply.read_state()
+            if (vip_state.get("active")
+                    or (vip_state.get("change") or {}).get("state") == "pending"):
+                raise HaError("Сначала выключите одиночный общий IP и подтвердите изменение")
             c = HaConfig(a.node_name, a.self_address, a.peer_address, a.vip, a.interface,
                          a.vip_prefix, a.vrrp_id, a.priority,
                          a.auth_pass or secrets.token_hex(4), watch=a.watch,

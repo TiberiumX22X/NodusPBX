@@ -218,6 +218,62 @@ def test_events_api_filters_summary_ack_resolve(admin):
     assert acts == {"event_acknowledged", "event_resolved"}
 
 
+def test_closed_problem_stays_closed_until_recovery(admin):
+    with Session(admin.engine) as db:
+        ev = events_service.emit(db, "phones", "phone_offline", "Нет связи",
+                                 dedupe_key="7001", recovery_managed=True)
+        eid = ev.id
+        add_channel(db, "warnings")
+        db.commit()
+    assert admin.post(f"/api/events/{eid}/resolve").json()["resolved"] is True
+    with Session(admin.engine) as db:
+        repeat = events_service.emit(db, "phones", "phone_offline", "Нет связи 200 ч",
+                                     dedupe_key="7001", recovery_managed=True)
+        assert repeat.id == eid and repeat.resolved_at is not None
+        db.commit()
+        assert notify_service.dispatch(db) == {"sent": 0, "failed": 0}
+    assert admin.get("/api/events").json()["total"] == 0
+    assert admin.get("/api/events/summary").json()["open"] == 0
+    with Session(admin.engine) as db:
+        events_service.resolve(db, "phone_offline", "7001")
+        new = events_service.emit(db, "phones", "phone_offline", "Снова нет связи",
+                                  dedupe_key="7001", recovery_managed=True)
+        assert new.id != eid
+        db.commit()
+    assert admin.get("/api/events").json()["total"] == 1
+
+
+def test_suppression_migration_preserves_existing_events(fresh_db_url):
+    from alembic import command
+
+    from tests.conftest import alembic_config
+
+    cfg = alembic_config(fresh_db_url)
+    command.upgrade(cfg, "0066")
+    engine = sa.create_engine(fresh_db_url)
+    try:
+        with engine.begin() as conn:
+            conn.execute(sa.text(
+                "INSERT INTO events (level, source, code, title, dedupe_key) VALUES "
+                "('warning', 'phones', 'phone_offline', 'Нет связи', '7001'), "
+                "('warning', 'system', 'unexpected_reboot', 'Перезагрузка', '')"
+            ))
+        command.upgrade(cfg, "0067")
+        with Session(engine) as db:
+            rows = {e.code: e for e in db.scalars(sa.select(Event))}
+            assert rows["phone_offline"].recovery_managed
+            assert not rows["unexpected_reboot"].recovery_managed
+            assert not any(e.suppressed for e in rows.values())
+            events_service.close(db, rows["phone_offline"])
+            db.commit()
+        command.downgrade(cfg, "0066")
+        assert "suppressed" not in {c["name"] for c in sa.inspect(engine).get_columns("events")}
+        with engine.connect() as conn:
+            assert conn.scalar(sa.text("SELECT count(*) FROM events")) == 2
+    finally:
+        engine.dispose()
+
+
 def test_channels_api_secret_never_returned_and_validation(admin):
     body = {"name": "Почта", "kind": "email", "min_level": "error", "secret": "p@ss-mail",
             "config": {"host": "mail.lan", "from": "pbx@lan.ru", "to": ["adm@lan.ru"],

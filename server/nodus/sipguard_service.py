@@ -236,7 +236,8 @@ def on_failure(db: Session, counter: Counter, msg: dict[str, str]) -> SipBan | N
         events_service.emit(db, "sipguard", "sip_ban",
                             f"Заблокирован адрес {ip} {tail}: {reason}", level="warning",
                             dedupe_key=ip, details={"ip": ip, "failures": n,
-                                                    "account": account})  # fmt: skip
+                                                    "account": account},
+                            recovery_managed=True)  # fmt: skip
     return row
 
 
@@ -283,6 +284,7 @@ async def watch(engine: Any, factory: Callable[[], Ami] | None = None, pause: fl
             hints_service.forget()
             await apply_acl(engine, ami)
             await hints_service.apply_hints(engine, ami)
+            log.info("Защита SIP: связь с AMI установлена, ACL и подсказки применены")
             last_expire = time.monotonic()
             while True:
                 try:
@@ -316,6 +318,8 @@ async def watch(engine: Any, factory: Callable[[], Ami] | None = None, pause: fl
                             db.commit()
 
                     await asyncio.to_thread(purge)
+        except AmiError as exc:
+            log.warning("Защита SIP: %s; переподключение через %s с", exc, pause)
         except Exception:
             log.exception("Защита SIP: нет связи с AMI, повтор через %s с", pause)
         finally:

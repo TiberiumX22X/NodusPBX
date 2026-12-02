@@ -64,7 +64,7 @@ async function send(command: string, extra: Record<string, unknown> = {}) {
 }
 async function run(c: PhoneCommand) {
   if (c.confirm && !window.confirm(c.confirm)) return;
-  await send(c.id, c.id === "reset" ? { confirm: true } : {});
+  await send(c.id, c.confirm ? { confirm: true } : {});
 }
 async function dial() {
   await send("dial", { number: number.value.trim() });

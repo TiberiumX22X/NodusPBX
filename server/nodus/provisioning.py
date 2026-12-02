@@ -25,8 +25,9 @@ from nodus.models import (
     KeyTemplateItem,
     PhoneModel,
 )
-from nodus.phone_catalog import KEYS_PER_MODULE
+from nodus.phone_catalog import key_layout, module_capacity
 from nodus.phone_profiles import effective_params, key_template
+from nodus.provisioning_fanvil import FANVIL_J6_EXAMPLE
 from nodus.provisioning_grandstream import GRANDSTREAM_EXAMPLES
 from nodus.security import decrypt, encrypt
 from nodus.settings_store import get_setting
@@ -204,7 +205,7 @@ def render(body: str, content_type: str, ctx: dict[str, Any]) -> str:
         raise ConfigError(f"Ошибка шаблона: {e}") from e
 
 
-def sample_context(key_count: int) -> dict[str, Any]:
+def sample_context(key_count: int, layout: dict | None = None) -> dict[str, Any]:
     keys = [
         {"n": i, "number": f"10{i:02d}", "label": f"Кнопка {i}", "mode": "blf"}
         for i in range(1, key_count + 1)
@@ -232,6 +233,8 @@ def sample_context(key_count: int) -> dict[str, Any]:
         tls="off",
         keys=keys,
         module_keys=[],
+        key_layout=layout or {},
+        modules=1,
         params=dict(PARAM_DEFAULTS),
         admin_password=sample_secret,
     )
@@ -271,12 +274,10 @@ def host_path(db: Session, request_host: str | None = None) -> str:
 
 def _directory_url(db: Session, request_host: str | None = None) -> str:
     hp = host_path(db, request_host)
-    base = str(get_setting(db, "provisioning.base_url")).strip()
-    scheme = "https" if base.lower().startswith("https://") and base.endswith(hp) else "http"
-    return f"{scheme}://{hp}/prov/directory.xml" if hp else ""
+    return f"http://{hp}/prov/directory.xml" if hp else ""
 
 
-def effective_keys(db: Session, device: Device, model: PhoneModel) -> list[dict[str, Any]]:
+def _all_keys(db: Session, device: Device) -> list[dict[str, Any]]:
     """Кнопки аппарата: сначала набор отдела, поверх него личные кнопки (по позиции)."""
     by_pos: dict[int, dict[str, Any]] = {}
     template_id = key_template(db, device)
@@ -289,7 +290,11 @@ def effective_keys(db: Session, device: Device, model: PhoneModel) -> list[dict[
     for dk in db.scalars(select(DeviceKey).where(DeviceKey.device_id == device.id)):
         by_pos[dk.position] = {"n": dk.position, "number": dk.number, "label": dk.label,
                                "mode": dk.mode}  # fmt: skip
-    return [by_pos[n] for n in sorted(by_pos) if n <= max(model.key_count, 0)]
+    return [by_pos[n] for n in sorted(by_pos)]
+
+
+def effective_keys(db: Session, device: Device, model: PhoneModel) -> list[dict[str, Any]]:
+    return [k for k in _all_keys(db, device) if k["n"] <= max(model.key_count, 0)]
 
 
 def module_keys(db: Session, device: Device, model: PhoneModel) -> list[dict[str, Any]]:
@@ -297,20 +302,14 @@ def module_keys(db: Session, device: Device, model: PhoneModel) -> list[dict[str
     own = max(model.key_count, 0)
     if not own or not device.modules:
         return []
-    top = own + KEYS_PER_MODULE * device.modules
+    per = module_capacity(model)
+    top = own + per * device.modules
     out = []
-    for dk in db.scalars(
-        select(DeviceKey)
-        .where(DeviceKey.device_id == device.id, DeviceKey.position > own)
-        .order_by(DeviceKey.position)
-    ):
-        if dk.position > top:
+    for k in _all_keys(db, device):
+        if not own < k["n"] <= top:
             continue
-        rel = dk.position - own - 1
-        out.append({
-            "n": dk.position, "m": rel // KEYS_PER_MODULE + 1, "i": rel % KEYS_PER_MODULE + 1,
-            "number": dk.number, "label": dk.label, "mode": dk.mode,
-        })  # fmt: skip
+        rel = k["n"] - own - 1
+        out.append({**k, "m": rel // per + 1, "i": rel % per + 1})
     return out
 
 
@@ -341,6 +340,12 @@ def build_context(
     server = str(get_setting(db, "provisioning.sip_server")).strip()
     if not server:
         raise ConfigError("Не задан адрес SIP-сервера: Настройки → Телефоны")
+    if model.template_body == FANVIL_J6_EXAMPLE["template_body"] and (
+        tls == "required" or srtp == "required"
+    ):
+        raise ConfigError(
+            "Профиль Fanvil J6 пока проверяется только с SIP/UDP без обязательного SRTP"
+        )
     params = effective_params(db, device, model)
     enc = params.pop("admin_password_enc", None)
     hp = host_path(db, request_host)
@@ -357,6 +362,7 @@ def build_context(
         firmware_server=f"{hp}/prov/firmware" if hp and fw_on else "",
         firmware_file=(model.firmware_file or "") if fw_on else "",
         timezone=str(get_setting(db, "station.timezone")), srtp=srtp, tls=tls,
+        key_layout=key_layout(model), modules=device.modules,
         keys=effective_keys(db, device, model),
         module_keys=module_keys(db, device, model),
         params=params,
@@ -557,6 +563,7 @@ FANVIL_EXAMPLE: dict[str, Any] = {
         "</VOIP_CONFIG_FILE>\n"
     ),
 }
+EXAMPLES.append(FANVIL_J6_EXAMPLE)
 EXAMPLES.append(FANVIL_EXAMPLE)
 EXAMPLES.extend(GRANDSTREAM_EXAMPLES)
 

@@ -1,10 +1,20 @@
 <template>
   <section class="card pad" aria-label="Сертификат станции">
     <h2>Сертификат станции</h2>
+    <p v-if="info?.portal_port" class="muted small">Портал и диспетчер: порт {{ info.portal_port }}. Автонастройка телефонов работает отдельно, только по HTTP на порту {{ info.provisioning_http_port }}.</p>
+    <div v-if="info && can('settings.edit')" class="row">
+      <label>Порт портала<input title="Порт интерфейса и диспетчера, 1024–65535; после сохранения примените сертификат для перезапуска" v-model.number="portalPort" type="number" min="1024" max="65535" /></label>
+      <button title="Сохранить порт; затем примените сертификат, чтобы перезапустить портал" :disabled="busy || running" @click="savePort">Сохранить порт</button>
+    </div>
     <p class="muted small">Один сертификат служит порталу (HTTPS) и SIP по TLS. Хранится в базе зашифрованным и есть на обоих узлах.</p>
     <div v-if="info && !info.helper" role="note" class="alert">Служба применения не установлена: обновите станцию (update.sh) один раз, дальше всё делается здесь.</div>
-    <div v-if="offline" role="status" class="alert">Портал перезапускается, страница подключится сама…</div>
-    <div v-if="running" role="status" class="alert"><b>{{ ACTION_TITLES[info!.job.action ?? ""] }}…</b> Портал на несколько секунд перезапустится; при ошибке прежнее состояние вернётся само.</div>
+    <div v-if="reconnect" role="status" class="alert">
+      Портал перезапускается. После перезапуска страница перейдёт на нужный адрес.
+      <a :href="reconnect.url" title="Открыть портал по новому протоколу вручную">Открыть портал</a>.
+      <span v-if="reconnect.enable">Для самоподписанного сертификата браузер может запросить подтверждение доверия.</span>
+    </div>
+    <div v-else-if="offline" role="status" class="alert">Портал временно недоступен, повторяем подключение…</div>
+    <div v-if="running" role="status" class="alert"><b>{{ ACTION_TITLES['tls-apply'] }}…</b> Портал на несколько секунд перезапустится; при ошибке прежнее состояние вернётся само.</div>
     <div v-else-if="tlsJob && info!.job.state === 'ok'" role="status" class="note">
       <b>{{ info!.job.message }}.</b>
       <template v-if="info!.https_enabled"> Теперь портал открывается по адресу <a :href="httpsUrl" title="Открыть портал по HTTPS">{{ httpsUrl }}</a>
@@ -94,27 +104,44 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import { api } from "../api";
 import { can } from "../session";
 import { ACTION_TITLES, type Job } from "../system";
+import { portalNavigation, portalUrl } from "../portalNavigation";
 
 interface Info {
   has_cert: boolean; subject: string | null; issuer: string | null; sans: string[]; not_after: string | null;
   days_left: number | null; fingerprint: string | null; source: string | null; https_enabled: boolean;
   pending_csr: boolean; self_signed: boolean; expired: boolean; helper: boolean; job: Job;
   suggest: { cn: string; sans: string[] }; cookie_secure: boolean;
+  portal_port?: number; provisioning_http_port?: number;
 }
 const info = ref<Info | null>(null);
 const offline = ref(false);
 const error = ref(""); const notice = ref(""); const busy = ref(false);
 const csrText = ref("");
+const portalPort = ref(0);
 const ss = reactive({ cn: "", sans: "", days: 825 });
 const rq = reactive({ cn: "", sans: "", org: "" });
 const signed = reactive({ cert: "", chain: "" });
 const own = reactive({ cert: "", key: "" });
 let timer: number | undefined; let alive = true; let seeded = false;
+const reconnect = ref<{ url: string; enable: boolean; previousAt: string | null; started: number } | null>(null);
+let redirectTimer: number | undefined;
+let navigating = false;
+const RECONNECT_DELAY = 10000;
+function stopReconnect() {
+  reconnect.value = null;
+  window.clearTimeout(redirectTimer);
+}
+function navigateAfterRestart() {
+  if (!alive || navigating || !reconnect.value || !offline.value) return;
+  if (Date.now() - reconnect.value.started < RECONNECT_DELAY) return;
+  navigating = true;
+  portalNavigation.open(reconnect.value.url);
+}
 
 const tlsJob = computed(() => info.value?.job.action === "tls-apply");
-const running = computed(() => info.value?.job.state === "running" && tlsJob.value);
-const can2 = computed(() => can("nodes.manage") && !!info.value?.helper && info.value.job.state !== "running" && !busy.value);
-const httpsUrl = computed(() => `https://${window.location.host}`);
+const running = computed(() => !!reconnect.value || (info.value?.job.state === "running" && tlsJob.value));
+const can2 = computed(() => can("nodes.manage") && !!info.value?.helper && !running.value && !busy.value);
+const httpsUrl = computed(() => portalUrl(true, window.location.href, info.value?.portal_port));
 const list = (s: string) => s.split(/[,\s]+/).map((x) => x.trim()).filter(Boolean);
 
 async function load() {
@@ -122,12 +149,25 @@ async function load() {
   try {
     info.value = await api<Info>("GET", "/api/tls");
     offline.value = false;
-    if (!seeded) { seeded = true; ss.cn = rq.cn = info.value.suggest.cn; ss.sans = rq.sans = info.value.suggest.sans.join(", "); }
+    error.value = "";
+    const pending = reconnect.value;
+    if (pending && tlsJob.value && info.value.job.at !== pending.previousAt) {
+      if (info.value.job.state === "failed") stopReconnect();
+      else if (info.value.job.state === "ok" && info.value.https_enabled === pending.enable) {
+        if (new URL(pending.url).origin !== window.location.origin) {
+          navigating = true;
+          portalNavigation.open(pending.url);
+        }
+        stopReconnect();
+      }
+    }
+    if (!seeded) { seeded = true; portalPort.value = info.value.portal_port ?? Number(window.location.port); ss.cn = rq.cn = info.value.suggest.cn; ss.sans = rq.sans = info.value.suggest.sans.join(", "); }
   } catch (e) {
     const st = (e as { status?: number }).status;
     if (st === undefined || st >= 502) offline.value = true; else error.value = (e as Error).message;
+    navigateAfterRestart();
   }
-  if (alive && (offline.value || running.value)) timer = window.setTimeout(load, 3000);
+  if (alive && !navigating && (offline.value || running.value)) timer = window.setTimeout(load, 3000);
 }
 async function guard(fn: () => Promise<void>) {
   busy.value = true; error.value = ""; notice.value = "";
@@ -161,10 +201,18 @@ const remove = () => guard(async () => {
 const apply = (what: "enable" | "disable", q: string) => guard(async () => {
   if (!confirm(q)) return;
   await api("POST", `/api/tls/${what}`);
+  const enable = what === "enable";
+  reconnect.value = { url: portalUrl(enable, window.location.href, info.value?.portal_port), enable, previousAt: info.value?.job.at ?? null, started: Date.now() };
+  navigating = false;
+  redirectTimer = window.setTimeout(navigateAfterRestart, RECONNECT_DELAY);
 });
 const secureCookie = () => guard(async () => {
   await api("PUT", "/api/settings", { values: { "auth.cookie_secure": true } });
   notice.value = "Теперь куки входа отправляются только по HTTPS.";
+});
+const savePort = () => guard(async () => {
+  await api("PUT", "/api/settings", { values: { "portal.port": portalPort.value } });
+  notice.value = "Порт сохранён. Примените сертификат (перезапуск портала).";
 });
 async function readInto(ev: Event, target: Record<string, string>, field: string) {
   const input = ev.target as HTMLInputElement;
@@ -174,7 +222,7 @@ async function readInto(ev: Event, target: Record<string, string>, field: string
   input.value = "";
 }
 onMounted(() => { void load(); });
-onBeforeUnmount(() => { alive = false; window.clearTimeout(timer); });
+onBeforeUnmount(() => { alive = false; window.clearTimeout(timer); window.clearTimeout(redirectTimer); });
 </script>
 
 <style scoped>

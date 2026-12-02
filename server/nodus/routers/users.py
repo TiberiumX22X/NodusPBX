@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, field_validator
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
@@ -172,6 +172,20 @@ def delete_user(user_id: int, ctx: Ctx = Depends(manage)) -> dict[str, str]:
                 object_id=user.id, details={"login": login}, ip=ctx.ip)  # fmt: skip
     db.commit()
     return {"status": "deleted"}
+
+
+@router.post("/users/{user_id}/recovery-code")
+def recovery_code(user_id: int, response: Response,
+                  ctx: Ctx = Depends(manage)) -> dict[str, str]:
+    from nodus import password_recovery as recovery
+
+    try:
+        result = recovery.issue(ctx.db, user_id, actor_id=ctx.user.id, ip=ctx.ip)
+    except recovery.RecoveryError as e:
+        raise HTTPException(422, str(e)) from e
+    ctx.db.commit()
+    response.headers["Cache-Control"] = "no-store"
+    return result
 
 
 @router.post("/users/{user_id}/reset-password")

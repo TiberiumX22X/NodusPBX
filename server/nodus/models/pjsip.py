@@ -148,6 +148,21 @@ class AstQueue(Base):
     musiconhold: Mapped[str | None] = mapped_column(String(128))
 
 
+    queue_youarenext: Mapped[str | None] = mapped_column(String(512))
+    queue_thereare: Mapped[str | None] = mapped_column(String(512))
+    queue_callswaiting: Mapped[str | None] = mapped_column(String(512))
+    queue_holdtime: Mapped[str | None] = mapped_column(String(512))
+    queue_minutes: Mapped[str | None] = mapped_column(String(512))
+    queue_minute: Mapped[str | None] = mapped_column(String(512))
+    queue_seconds: Mapped[str | None] = mapped_column(String(512))
+    queue_thankyou: Mapped[str | None] = mapped_column(String(512))
+    queue_callerannounce: Mapped[str | None] = mapped_column(String(512))
+
+
+    periodic_announce: Mapped[str | None] = mapped_column(String(512))
+    periodic_announce_frequency: Mapped[int | None] = mapped_column(Integer)
+
+
 class AstQueueMember(Base):
     __tablename__ = "queue_members"
 

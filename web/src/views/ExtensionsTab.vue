@@ -35,6 +35,7 @@
           <td class="actions">
             <button :title="`Изменить имя, профиль, группы и режимы защиты номера ${e.number}`" class="mini" @click="openDlg(e)">Изменить</button>
             <button :title="`Клавиши телефона номера ${e.number}: на аппарате и на панелях расширения, экспорт и импорт`" class="mini" @click="openKeys(e)">Клавиши</button>
+            <a v-if="can('forwarding.edit')" :title="`Настроить переадресацию ${e.number}`" class="btn mini" :href="`#/forwarding?extension=${e.id}`">Переадресация</a>
             <button :title="`Показать SIP-пароль номера ${e.number}; просмотр записывается в журнал действий`" class="mini" @click="showSecret(e)">Пароль SIP</button>
             <button :title="`Удалить номер ${e.number}: телефон перестанет регистрироваться`" class="mini danger" @click="remove(e)">Удалить</button>
           </td>
@@ -116,6 +117,7 @@
 </template>
 
 <script setup lang="ts">
+import {can} from "../session";
 import { onMounted, reactive, ref } from "vue";
 import KeysEditor from "../components/KeysEditor.vue";
 import { api, type DeviceRow, type ExtensionRow, type PhoneModelRow, type GroupRow, type ProfileRow, type RangeRow } from "../api";

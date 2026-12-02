@@ -55,6 +55,8 @@ def _audit(ctx: Ctx, action: str, **details: Any) -> None:
 
 @router.get("")
 def state(ctx: Ctx = Depends(manage)) -> dict[str, Any]:
+    from nodus import web_ports
+
     ifs = wizard_service.interfaces()
     return {
         **tls.info(ctx.db),
@@ -62,6 +64,8 @@ def state(ctx: Ctx = Depends(manage)) -> dict[str, Any]:
         "job": ap.job(),
         "suggest": {"cn": socket.gethostname(), "sans": sorted({i["address"] for i in ifs})},
         "cookie_secure": _cookie_secure(ctx),
+        "portal_port": web_ports.portal_port(ctx.db),
+        "provisioning_http_port": web_ports.provisioning_port(ctx.db),
     }
 
 

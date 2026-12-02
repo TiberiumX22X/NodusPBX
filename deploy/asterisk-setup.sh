@@ -223,9 +223,18 @@ for SD in ${NODUS_AST_SAMPLES:-/usr/share/asterisk-samples /usr/src/asterisk-*/c
   for F in "$SD"/*; do
     N=$(basename "$F"); N=${N%.sample}
     case "$N" in *.conf) ;; *) continue;; esac
-    case "$N" in asterisk.conf|cdr_odbc.conf|cdr_adaptive_odbc.conf|cel_odbc.conf|cel_pgsql.conf|cdr_pgsql.conf|\
+    case "$N" in asterisk.conf|users.conf|cdr_odbc.conf|cdr_adaptive_odbc.conf|cel_odbc.conf|cel_pgsql.conf|cdr_pgsql.conf|\
       cdr_tds.conf|cel_tds.conf|cdr_mysql.conf|cdr_sqlite3_custom.conf|cel_sqlite3_custom.conf) continue;; esac
     [ -e "$ETC/$N" ] || cp "$F" "$ETC/$N"
+  done
+  # Retire only the unchanged vendor sample; preserve configured legacy accounts.
+  for U in "$SD/users.conf.sample" "$SD/users.conf"; do
+    if [ -f "$ETC/users.conf" ] && [ -f "$U" ] && cmp -s "$ETC/users.conf" "$U"; then
+      if [ ! -e "$ETC/users.conf.nodus-sample" ]; then
+        mv "$ETC/users.conf" "$ETC/users.conf.nodus-sample"
+      fi
+      break
+    fi
   done
   break
 done

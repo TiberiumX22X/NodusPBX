@@ -1,220 +1,35 @@
 <template>
-  <div v-if="error" role="alert" class="alert">{{ error }}</div>
-
-  <section class="section">
-    <h2>Направления</h2>
-    <div class="muted small">
-      Направление определяется по началу набранного номера; побеждает самый длинный префикс.
-      «Внутренние» определяются диапазонами.
-    </div>
-    <div class="card scroll">
-      <table>
-        <thead><tr><th>Название</th><th>Префиксы (через запятую)</th><th>Действия</th></tr></thead>
-        <tbody>
-          <tr v-for="d in directions" :key="d.id">
-            <td>{{ d.name }}</td>
-            <td>
-              <input title="Начала номеров через запятую, например 8, +7; побеждает самый длинный префикс" v-if="d.kind === 'prefix'" class="mono wide" :value="d.prefixes.join(', ')"
-                :aria-label="`Префиксы: ${d.name}`" @change="savePrefixes(d, ($event.target as HTMLInputElement).value)" />
-              <span v-else class="muted">по диапазонам</span>
-            </td>
-            <td><button :title="`Удалить направление ${d.name}: права на него исчезнут из профилей`" v-if="d.kind === 'prefix'" class="mini danger" @click="removeDirection(d)">Удалить</button></td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-    <form class="bar" @submit.prevent="addDirection">
-      <input title="Название нового направления, например «Международные»" v-model="newDirection" placeholder="Новое направление" aria-label="Новое направление" required />
-      <button title="Создать направление; префиксы для него задаются в таблице">Добавить направление</button>
-    </form>
-  </section>
-
-  <section class="section">
-    <div class="head">
-      <h2>Профили прав</h2>
-      <button title="Создать профиль прав набора с лимитом длительности звонка" class="primary" @click="openProfile(null)">Добавить профиль</button>
-    </div>
-    <div class="card scroll">
-      <table>
-        <thead>
-          <tr>
-            <th>Профиль</th>
-            <th v-for="d in directions" :key="d.id">{{ d.name }}</th>
-            <th>Лимит звонка, мин</th><th>Назначен</th><th>Действия</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="p in profiles" :key="p.id">
-            <td class="strong">{{ p.name }}</td>
-            <td v-for="d in directions" :key="d.id">
-              <input :title="`Разрешить звонки профиля ${p.name} на направление ${d.name}`" type="checkbox" class="chk" :checked="p.cells[d.id] === true"
-                :aria-label="`${p.name}: ${d.name}`" @change="toggle(p, d, ($event.target as HTMLInputElement).checked)" />
-            </td>
-            <td>{{ p.max_call_seconds ? Math.round(p.max_call_seconds / 60) : "без лимита" }}</td>
-            <td class="small">номеров: {{ p.extensions }}, групп: {{ p.groups }}</td>
-            <td class="actions">
-              <button :title="`Изменить название, описание и лимит звонка профиля ${p.name}`" class="mini" @click="openProfile(p)">Изменить</button>
-              <button :title="`Удалить профиль ${p.name}: номера и группы с ним останутся без профиля`" class="mini danger" @click="removeProfile(p)">Удалить</button>
-            </td>
-          </tr>
-          <tr v-if="!profiles.length"><td :colspan="directions.length + 4" class="muted">Профилей нет</td></tr>
-        </tbody>
-      </table>
-    </div>
-    <div class="muted small">
-      Номер без профиля может звонить только на внутренние. Если профиль не задан у номера,
-      берутся профили его групп, и звонок разрешён только когда разрешают все.
-    </div>
-  </section>
-
-  <section class="section">
-    <h2>Исключения</h2>
-    <div class="muted small">Номер или префикс, который всегда разрешён или запрещён, поверх матрицы. Побеждает самый длинный.</div>
-    <div class="card scroll">
-      <table>
-        <thead><tr><th>Номер или префикс</th><th>Для кого</th><th>Правило</th><th></th></tr></thead>
-        <tbody>
-          <tr v-for="x in exceptions" :key="x.id">
-            <td class="mono">{{ x.pattern }}</td>
-            <td>{{ x.profile_id ? profileName(x.profile_id) : "Для всех" }}</td>
-            <td>{{ x.allow ? "Всегда разрешено" : "Всегда запрещено" }}</td>
-            <td><button :title="`Удалить исключение ${x.pattern}: действует обычная матрица прав`" class="mini danger" @click="removeException(x)">Удалить</button></td>
-          </tr>
-          <tr v-if="!exceptions.length"><td colspan="4" class="muted">Исключений нет</td></tr>
-        </tbody>
-      </table>
-    </div>
-    <form class="bar" @submit.prevent="addException">
-      <input title="Цифры номера или префикса, до 32 знаков, например 8800" v-model="exc.pattern" class="mono" placeholder="Номер или префикс" aria-label="Номер или префикс"
-        required inputmode="numeric" pattern="[0-9]{1,32}" />
-      <select title="Для какого профиля действует исключение или для всех" v-model.number="exc.profile_id" aria-label="Для кого">
-        <option :value="0">Для всех</option>
-        <option v-for="p in profiles" :key="p.id" :value="p.id">{{ p.name }}</option>
-      </select>
-      <select title="Всегда разрешить или всегда запретить совпавший номер, поверх матрицы" v-model="exc.allow" aria-label="Правило">
-        <option :value="true">Всегда разрешено</option>
-        <option :value="false">Всегда запрещено</option>
-      </select>
-      <button title="Сохранить исключение из матрицы прав">Добавить исключение</button>
-    </form>
-  </section>
-
-  <dialog ref="dlg" class="dlg" @close="dlgError = ''">
-    <form class="form" @submit.prevent="saveProfile">
-      <h2>{{ editId ? "Профиль" : "Новый профиль" }}</h2>
-      <label class="field">Название
-        <input title="Название профиля, до 64 знаков, например «Бухгалтерия»" v-model="pform.name" required maxlength="64" />
-      </label>
-      <label class="field">Описание
-        <input title="Необязательное пояснение: кому подходит профиль" v-model="pform.description" />
-      </label>
-      <label class="field">Лимит длительности звонка, минут (пусто — без лимита)
-        <input title="Максимум минут разговора; пусто — без ограничения, звонок по лимиту прерывается" v-model.number="pform.minutes" type="number" min="1" />
-      </label>
-      <div v-if="dlgError" role="alert" class="alert">{{ dlgError }}</div>
-      <div class="row">
-        <button title="Закрыть окно без сохранения изменений" type="button" @click="dlg?.close()">Отмена</button>
-        <button title="Сохранить профиль прав" class="primary">Сохранить</button>
-      </div>
-    </form>
-  </dialog>
+  <p class="muted">Личный профиль номера заменяет профили групп. Если личного нет, должны разрешать все профили его групп. Незаданная клетка означает запрет; исключения проверяются отдельно.</p>
+  <p v-if="error" role="alert" class="alert">{{ error }}</p><p v-if="info" role="status">{{ info }}</p>
+  <div class="save-bar"><span>{{ dirty?'Есть несохранённые изменения прав':'Права сохранены' }}</span><button title="Сохранить все изменения матрицы одной операцией" class="primary" :disabled="!dirty||busy" @click="saveMatrix">Сохранить права</button><button title="Отменить черновик матрицы" :disabled="!dirty||busy" @click="discard">Отменить изменения</button><button title="Создать профиль звонков" :disabled="busy||dirty" @click="editProfile()">Добавить профиль</button></div>
+  <div class="matrix-wrap card"><table class="matrix" aria-label="Матрица прав звонков"><thead><tr><th>Профиль</th><th v-for="d in directions" :key="d.id" :title="d.kind==='internal'?'По внутренним диапазонам':d.prefixes.join(', ')||'Префиксы не настроены'">{{ d.name }}<small>{{ d.kind==='internal'?'По диапазонам':d.prefixes.join(', ')||'Не настроено' }}</small></th><th>Лимит вызова</th><th>Назначения</th><th>Действия</th></tr></thead><tbody>
+    <tr v-for="p in profiles" :key="p.id"><td><strong>{{ p.name }}</strong><small>{{ p.description }}</small></td><td v-for="d in directions" :key="d.id" :class="p.cells[d.id]?'allow':'deny'"><label class="cell"><input v-model="p.cells[d.id]" type="checkbox" :title="`Разрешить ${p.name}: ${d.name}`" :aria-label="`${p.name}: ${d.name}`" :disabled="busy" /><span>{{ p.cells[d.id]?'Разрешено':'Запрещено' }}</span></label></td><td>{{ p.max_call_seconds?`${p.max_call_seconds/60} мин`:'Общий лимит станции' }}</td><td><button :title="`Показать номера и группы с профилем ${p.name}`" @click="assigned=p; assignments?.showModal()">Номеров: {{ p.extensions }}, групп: {{ p.groups }}</button></td><td><div class="actions"><button :title="`Изменить профиль ${p.name}`" :disabled="busy||dirty" @click="editProfile(p)">Изменить</button><button :title="`Удалить неназначенный профиль ${p.name}`" class="danger" :disabled="busy||dirty||!!p.extensions||!!p.groups" @click="remove(p)">Удалить</button></div></td></tr>
+    <tr v-if="loaded&&!profiles.length"><td :colspan="directions.length+4" class="muted">Профилей пока нет. Без назначенного профиля разрешены только внутренние звонки, если нет исключений.</td></tr>
+  </tbody></table></div>
+  <p class="muted small">Лимит применяется к вызову целиком, включая ожидание ответа. Действует наименьший ненулевой лимит станции и действующих профилей. Столбцы повторяют сохранённый порядок направлений.</p>
+  <dialog ref="editor" class="dlg"><form class="form" @submit.prevent="saveProfile"><h2>{{ editId?'Изменить профиль':'Новый профиль' }}</h2><label class="field">Название<input v-model="form.name" title="Название профиля звонков" maxlength="64" required :disabled="busy" /></label><label class="field">Описание<input v-model="form.description" title="Кому предназначен этот профиль" :disabled="busy" /></label><label class="field">Лимит вызова, минут<input v-model="form.minutes" title="Пусто — использовать общий лимит; меньший лимит станции также действует" type="number" min="0.1" step="0.1" :disabled="busy" /></label><p v-if="dialogError" role="alert" class="alert">{{ dialogError }}</p><div class="actions"><button title="Отменить редактирование профиля" type="button" :disabled="busy" @click="editor?.close()">Отмена</button><button class="primary" title="Сохранить название и лимит профиля" :disabled="busy">Сохранить профиль</button></div></form></dialog>
+  <dialog ref="assignments" class="dlg"><div class="form"><h2>Назначения: {{ assigned?.name }}</h2><h3>Личный профиль номера</h3><ul><li v-for="e in assigned?.assigned_extensions??[]" :key="e.id">{{ e.number }} · {{ e.name }}</li></ul><p v-if="!assigned?.assigned_extensions?.length" class="muted">Прямых назначений нет</p><h3>Назначен группам</h3><ul><li v-for="g in assigned?.assigned_groups??[]" :key="g.id">{{ g.name }}</li></ul><p v-if="!assigned?.assigned_groups?.length" class="muted">Групп нет</p><p class="muted">Участник группы с собственным профилем использует собственный. Для конкретного номера откройте «Проверку».</p><button title="Закрыть список назначений" @click="assignments?.close()">Закрыть</button></div></dialog>
 </template>
-
 <script setup lang="ts">
-import { onMounted, reactive, ref } from "vue";
-import { api, type DirectionRow, type ExceptionRow, type ProfileRow } from "../api";
-
-const directions = ref<DirectionRow[]>([]);
-const profiles = ref<ProfileRow[]>([]);
-const exceptions = ref<ExceptionRow[]>([]);
-const error = ref("");
-const newDirection = ref("");
-const exc = reactive({ pattern: "", profile_id: 0, allow: true });
-
-const dlg = ref<HTMLDialogElement | null>(null);
-const dlgError = ref("");
-const editId = ref<number | null>(null);
-const pform = reactive({ name: "", description: "", minutes: null as number | null });
-
-async function load() {
-  try {
-    [directions.value, profiles.value, exceptions.value] = await Promise.all([
-      api<DirectionRow[]>("GET", "/api/directions"),
-      api<ProfileRow[]>("GET", "/api/profiles"),
-      api<ExceptionRow[]>("GET", "/api/exceptions"),
-    ]);
-  } catch (e) {
-    error.value = (e as Error).message;
-  }
-}
-onMounted(load);
-
-async function run(fn: () => Promise<unknown>) {
-  error.value = "";
-  try {
-    await fn();
-  } catch (e) {
-    error.value = (e as Error).message;
-  }
-  await load();
-}
-const profileName = (id: number) => profiles.value.find((p) => p.id === id)?.name ?? "—";
-
-const savePrefixes = (d: DirectionRow, text: string) =>
-  run(() => api("PUT", `/api/directions/${d.id}`, {
-    name: d.name, sort_order: d.sort_order,
-    prefixes: text.split(/[,\s;]+/).filter(Boolean),
-  }));
-const addDirection = () =>
-  run(async () => {
-    await api("POST", "/api/directions", { name: newDirection.value, sort_order: directions.value.length + 1 });
-    newDirection.value = "";
-  });
-const removeDirection = (d: DirectionRow) =>
-  confirm(`Удалить направление «${d.name}»?`) ? run(() => api("DELETE", `/api/directions/${d.id}`)) : undefined;
-
-const toggle = (p: ProfileRow, d: DirectionRow, value: boolean) =>
-  run(() => api("PUT", `/api/profiles/${p.id}/matrix`, { cells: { [d.id]: value } }));
-
-function openProfile(p: ProfileRow | null) {
-  editId.value = p?.id ?? null;
-  Object.assign(pform, {
-    name: p?.name ?? "", description: p?.description ?? "",
-    minutes: p?.max_call_seconds ? Math.round(p.max_call_seconds / 60) : null,
-  });
-  dlg.value?.showModal();
-}
-async function saveProfile() {
-  dlgError.value = "";
-  const body = {
-    name: pform.name, description: pform.description || null,
-    max_call_seconds: pform.minutes ? pform.minutes * 60 : null,
-  };
-  try {
-    if (editId.value) await api("PUT", `/api/profiles/${editId.value}`, body);
-    else await api("POST", "/api/profiles", body);
-    dlg.value?.close();
-    await load();
-  } catch (e) {
-    dlgError.value = (e as Error).message;
-  }
-}
-const removeProfile = (p: ProfileRow) =>
-  confirm(`Удалить профиль «${p.name}»?`) ? run(() => api("DELETE", `/api/profiles/${p.id}`)) : undefined;
-
-const addException = () =>
-  run(async () => {
-    await api("POST", "/api/exceptions", {
-      pattern: exc.pattern, allow: exc.allow, profile_id: exc.profile_id || null,
-    });
-    exc.pattern = "";
-  });
-const removeException = (x: ExceptionRow) => run(() => api("DELETE", `/api/exceptions/${x.id}`));
+import {computed,onMounted,reactive,ref,watch} from 'vue';
+import {api,type DirectionRow} from '../api';
+import {clone,type NumberingState,type ProfileDetails} from '../numbering';
+const emit=defineEmits<{dirty:[value:boolean]}>();
+const directions=ref<DirectionRow[]>([]),profiles=ref<ProfileDetails[]>([]),baseline=ref(''),version=ref(''),busy=ref(false),loaded=ref(false),error=ref(''),info=ref('');
+const editor=ref<HTMLDialogElement>(),assignments=ref<HTMLDialogElement>(),assigned=ref<ProfileDetails>(),editId=ref(0),dialogError=ref('');
+const form=reactive({name:'',description:'',minutes:''});
+const cells=computed(()=>profiles.value.map(p=>({id:p.id,cells:p.cells})));
+const dirty=computed(()=>!!baseline.value&&JSON.stringify(cells.value)!==baseline.value);watch(dirty,v=>emit('dirty',v));
+function accept(s:NumberingState){directions.value=s.directions;profiles.value=clone(s.profiles);for(const p of profiles.value)for(const d of s.directions)p.cells[d.id]=p.cells[d.id]===true;version.value=s.matrix_version;baseline.value=JSON.stringify(cells.value);loaded.value=true;}
+async function load(){accept(await api<NumberingState>('GET','/api/numbering/workspace'));}
+async function run(fn:()=>Promise<void>){if(busy.value)return;busy.value=true;error.value='';info.value='';try{await fn();}catch(e){error.value=(e as Error).message;}finally{busy.value=false;}}
+async function saveMatrix(){await run(async()=>{accept(await api<NumberingState>('PUT','/api/numbering/matrix',{version:version.value,profiles:cells.value}));info.value='Матрица прав сохранена';});}
+async function discard(){if(confirm('Отменить несохранённые изменения прав?'))await run(load);}
+function editProfile(p?:ProfileDetails){editId.value=p?.id??0;dialogError.value='';Object.assign(form,{name:p?.name??'',description:p?.description??'',minutes:p?.max_call_seconds?String(p.max_call_seconds/60):''});editor.value?.showModal();}
+async function saveProfile(){if(busy.value)return;busy.value=true;dialogError.value='';try{await api(editId.value?'PUT':'POST',`/api/profiles${editId.value?`/${editId.value}`:''}`,{name:form.name,description:form.description||null,max_call_seconds:form.minutes===''?null:Math.round(Number(form.minutes)*60)});editor.value?.close();await load();}catch(e){dialogError.value=(e as Error).message;}finally{busy.value=false;}}
+async function remove(p:ProfileDetails){if(confirm(`Удалить профиль «${p.name}»?`))await run(async()=>{await api('DELETE',`/api/profiles/${p.id}`);await load();});}
+onMounted(()=>run(load));
 </script>
-
 <style scoped>
-.strong { font-weight: 500; }
-.wide { width: min(320px, 100%); }
-.chk { min-height: 0; width: 20px; height: 20px; }
-.actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.save-bar,.actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.save-bar{margin:14px 0;padding:10px;border:1px solid var(--border);background:var(--surface);border-radius:8px}.save-bar span{flex:1}.matrix-wrap{max-height:60vh;overflow:auto;isolation:isolate}.matrix{border-collapse:separate;border-spacing:0}.matrix thead th{position:sticky;top:0;z-index:2;background:var(--surface)}.matrix tr>:first-child{position:sticky;left:0;z-index:1;background:var(--surface);min-width:160px}.matrix thead tr>:first-child{z-index:3}.matrix small{display:block;max-width:220px;font-weight:400;color:var(--muted);margin-top:4px}.matrix td{min-width:120px}.cell{display:flex;gap:7px;align-items:center;font-size:.85rem}.cell input{width:18px;height:18px;min-height:0}.allow{background:#e4f3eb;color:#145a38}.deny{background:var(--soft);color:var(--muted)}.matrix button{font-size:.8rem;padding:5px 8px}
 </style>

@@ -1,26 +1,26 @@
 <template>
-  <header class="head">
+  <header v-if="section === 'rooms'" class="head">
     <div>
-      <h1>Конференции</h1>
+      <h2>Комнаты</h2>
       <div class="muted sub">Комнаты: вход по номеру с любого добавочного, при необходимости — по PIN</div>
     </div>
     <div class="bar"><button v-if="canRooms" title="Открыть форму новой комнаты: номер, PIN, лимит и модераторы" class="primary" @click="openDlg(null)">Создать комнату</button></div>
   </header>
   <div v-if="error" role="alert" class="alert">{{ error }}</div>
-  <section class="card scroll">
+  <section v-if="section === 'rooms'" class="card scroll">
     <table>
       <thead><tr><th>Номер</th><th>Название</th><th>PIN</th><th>Модераторы</th><th>Лимит</th><th>Запись</th><th>Состояние</th><th>Действия</th></tr></thead>
       <tbody>
         <tr v-for="r in rows" :key="r.id">
           <td class="mono">{{ r.number }}</td>
           <td class="strong">{{ r.name }}</td>
-          <td class="mono">{{ r.pin ?? "без PIN" }}</td>
+          <td class="mono">{{ r.pin ? "Установлен" : "Без PIN" }}</td>
           <td>{{ r.moderators.map((m) => m.number).join(", ") || "—" }}</td>
           <td>{{ r.max_participants }}</td>
-          <td>{{ r.record ? "Пишется" : "—" }}</td>
+          <td>{{ r.record ? "Запись включена" : "—" }}</td>
           <td>{{ r.enabled ? "Включена" : "Выключена" }}</td>
           <td class="actions">
-            <button title="Показать, кто сейчас в комнате, и управлять участниками" class="mini" @click="openLive(r)">Участники</button>
+            <button title="Показать, кто сейчас в комнате, и управлять участниками" class="mini" @click="emit('operate', r.id)">Управлять</button>
             <button v-if="canRooms" title="Изменить параметры комнаты: номер, PIN, лимит, модераторов" class="mini" @click="openDlg(r)">Изменить</button>
             <button v-if="canRooms" title="Удалить комнату; набрать её номер станет нельзя" class="mini danger" @click="remove(r)">Удалить</button>
           </td>
@@ -30,20 +30,20 @@
     </table>
   </section>
 
-  <header class="head sec">
+  <header v-if="section === 'groups'" class="head">
     <div>
       <h2>Группы участников</h2>
-      <div class="muted sub">Вызов всей группы в комнату одной кнопкой (в окне «Участники»)</div>
+      <div class="muted sub">Сохранённые составы для приглашения на вкладке «Управление»</div>
     </div>
     <div class="bar"><button title="Открыть форму новой группы для быстрого вызова в комнату" @click="openGroup(null)">Создать группу</button></div>
   </header>
-  <section class="card scroll">
+  <section v-if="section === 'groups'" class="card scroll">
     <table>
       <thead><tr><th>Название</th><th>Участники</th><th>Действия</th></tr></thead>
       <tbody>
         <tr v-for="g in groups" :key="g.id">
           <td class="strong">{{ g.name }}</td>
-          <td>{{ g.members.map((m) => m.number).join(", ") || "—" }}</td>
+          <td>{{ g.members.map((m) => `${m.number} · ${m.name}${m.start_muted ? " (слушает)" : ""}`).join(", ") || "—" }}</td>
           <td class="actions">
             <button title="Изменить название и состав группы" class="mini" @click="openGroup(g)">Изменить</button>
             <button title="Удалить группу; сами добавочные останутся" class="mini danger" @click="removeGroup(g)">Удалить</button>
@@ -63,6 +63,7 @@
       <label class="field">Название
         <input title="Название комнаты для списков, до 128 знаков" v-model="form.name" required maxlength="128" />
       </label>
+      <details><summary>Доступ, ведущие и дополнительные параметры</summary>
       <label class="field">PIN (4–16 цифр, пусто — без PIN)
         <input title="Цифровой PIN для входа, 4–16 цифр; пусто — вход без PIN" v-model="form.pin" class="mono" inputmode="numeric" autocomplete="off" />
       </label>
@@ -74,19 +75,12 @@
       </label>
       <fieldset class="grp">
         <legend>Модераторы (входят без PIN и управляют комнатой)</legend>
-        <ul class="members">
-          <li v-for="id in form.moderator_ids" :key="id">
-            <span>{{ label(id) }}</span>
-            <button :title="`${label(id)}: убрать выбранного добавочного из модераторов комнаты`" type="button" class="mini danger" :aria-label="`Убрать модератора: ${label(id)}`" @click="form.moderator_ids = form.moderator_ids.filter((x) => x !== id)">Убрать</button>
-          </li>
-        </ul>
-        <select title="Выберите добавочного, который станет модератором" v-model.number="toAdd" aria-label="Добавить модератора" @change="addTo(form.moderator_ids)">
-          <option :value="0">Добавить модератора…</option>
-          <option v-for="e in freeFor(form.moderator_ids)" :key="e.id" :value="e.id">{{ e.number }} · {{ e.name }}</option>
-        </select>
+
+        <ConferenceMemberPicker v-model="form.moderator_ids" :members="extensions" />
       </fieldset>
       <label class="chk"><input title="Вся конференция пишется в один файл с начала до конца" v-model="form.record" type="checkbox" /> Записывать конференцию целиком</label>
       <label class="chk"><input title="Выключенная комната не принимает звонки" v-model="form.enabled" type="checkbox" /> Включена</label>
+      </details>
       <div v-if="dlgError" role="alert" class="alert">{{ dlgError }}</div>
       <div class="row">
         <button title="Закрыть окно без сохранения изменений" type="button" @click="dlg?.close()">Отмена</button>
@@ -95,60 +89,7 @@
     </form>
   </dialog>
 
-  <dialog ref="liveDlg" class="dlg wide" @close="stopLive">
-    <div class="form">
-      <h2>Участники: {{ liveRoom?.number }} · {{ liveRoom?.name }}</h2>
-      <div v-if="liveError" role="alert" class="alert">{{ liveError }}</div>
-      <div class="scroll">
-        <table aria-label="Участники конференции">
-          <thead><tr><th>Номер</th><th>Имя</th><th>Роль</th><th>В комнате</th><th>Звук</th><th>Действия</th></tr></thead>
-          <tbody>
-            <tr v-for="p in people" :key="p.channel">
-              <td class="mono">{{ p.number }}</td>
-              <td>{{ p.name || "—" }}</td>
-              <td>{{ p.moderator ? "Модератор" : "Участник" }}</td>
-              <td>{{ p.since ? `с ${clock(p.since)} (${duration(p.seconds)})` : "—" }}</td>
-              <td>{{ p.muted ? "Без звука" : "Говорит" }}</td>
-              <td class="actions">
-                <button :title="p.muted ? 'Вернуть участнику звук: он снова сможет говорить' : 'Отключить микрофон участника; слышать он продолжит'" class="mini" @click="mute(p)">{{ p.muted ? "Включить звук" : "Заглушить" }}</button>
-                <button :title="`Отключить ${p.number} от конференции: он выйдет из комнаты`" class="mini danger" @click="kick(p)">Отключить</button>
-              </td>
-            </tr>
-            <tr v-if="!people.length"><td colspan="6" class="muted">В комнате никого нет</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <div v-if="absent.length" class="scroll">
-        <table aria-label="Приглашённые, которых нет в комнате">
-          <thead><tr><th>Номер</th><th>Имя</th><th>Состояние</th><th>Действия</th></tr></thead>
-          <tbody>
-            <tr v-for="a in absent" :key="a.number">
-              <td class="mono">{{ a.number }}</td>
-              <td>{{ a.name || "—" }}</td>
-              <td>{{ a.status }}</td>
-              <td class="actions">
-                <button :title="`Позвонить на ${a.number} ещё раз и соединить с комнатой`" class="mini" @click="callAgain(a.number)">Перезвонить</button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <div class="row inv">
-        <select title="Группа, которую нужно вызвать в эту комнату" v-model.number="inviteGroup" aria-label="Группа для вызова">
-          <option :value="0">Группа участников…</option>
-          <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.name }} ({{ g.members.length }})</option>
-        </select>
-        <button title="Вызвать всех участников выбранной группы в комнату" :disabled="!inviteGroup" @click="invite">Позвонить группе</button>
-      </div>
-      <div v-if="liveInfo" role="status" class="muted">{{ liveInfo }}</div>
-      <div class="row">
-        <button title="Завершить конференцию: все участники будут отключены" class="danger" :disabled="!people.length" @click="endAll">Закрыть конференцию</button>
-        <button title="Закрыть окно; конференция продолжится" @click="liveDlg?.close()">Закрыть окно</button>
-      </div>
-    </div>
-  </dialog>
-
-  <dialog ref="grpDlg" class="dlg" @close="grpError = ''">
+  <dialog ref="grpDlg" class="dlg wide" @close="grpError = ''">
     <form class="form" @submit.prevent="saveGroup">
       <h2>{{ grpId ? "Группа участников" : "Новая группа" }}</h2>
       <label class="field">Название группы
@@ -156,22 +97,8 @@
       </label>
       <fieldset class="grp">
         <legend>Участники</legend>
-        <ul class="members">
-          <li v-for="id in grp.member_ids" :key="id">
-            <span>{{ label(id) }}</span>
-            <button :title="`${label(id)}: убрать добавочного из группы; сам добавочный не удаляется`" type="button" class="mini danger" :aria-label="`Убрать из группы: ${label(id)}`" @click="grp.member_ids = grp.member_ids.filter((x) => x !== id)">Убрать</button>
-          </li>
-        </ul>
-        <label class="field">Найти и добавить участника
-          <input title="Начните вводить номер или имя: список ниже сузится, нажмите на нужного человека, чтобы добавить его в группу" v-model="grpQuery" placeholder="номер или имя" autocomplete="off" aria-label="Поиск участника по номеру или имени" />
-        </label>
-        <ul class="found" aria-live="polite">
-          <li v-for="e in found" :key="e.id">
-            <button :title="`Добавить в группу: ${e.number} · ${e.name}`" type="button" class="mini" @click="grp.member_ids.push(e.id); grpQuery = ''">{{ e.number }} · {{ e.name }}</button>
-          </li>
-          <li v-if="!found.length" class="muted small">{{ grpQuery.trim() ? "Ничего не найдено" : "Все добавочные уже в группе" }}</li>
-          <li v-else-if="foundMore" class="muted small">Показаны первые {{ found.length }} из {{ foundMore }}: уточните поиск</li>
-        </ul>
+        <ConferenceMemberPicker v-model="grp.member_ids" :members="extensions" />
+        <ConferenceStartModes v-model="grp.muted_member_ids" :ids="grp.member_ids" :members="extensions" />
       </fieldset>
       <div v-if="grpError" role="alert" class="alert">{{ grpError }}</div>
       <div class="row">
@@ -183,11 +110,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
+import { onMounted, reactive, ref, watch } from "vue";
 import { can } from "../session";
+import ConferenceStartModes from "../components/ConferenceStartModes.vue";
+import ConferenceMemberPicker from "../components/ConferenceMemberPicker.vue";
 
-import { api, type ConfGroupRow, type ConfPerson, type ExtensionRow, type RoomRow } from "../api";
+import { api, type ConfGroupRow, type ExtensionRow, type RoomRow } from "../api";
 
+defineProps<{ section: 'rooms' | 'groups' }>();
+const emit = defineEmits<{ operate: [id: number] }>();
 const canRooms = can("routes.edit") || can("conferences.operate");
 
 const rows = ref<RoomRow[]>([]);
@@ -197,36 +128,17 @@ const error = ref("");
 const dlg = ref<HTMLDialogElement | null>(null);
 const dlgError = ref("");
 const editId = ref<number | null>(null);
-const toAdd = ref(0);
-const grpQuery = ref("");
-const foundAll = computed(() => {
-  const q = grpQuery.value.trim().toLowerCase();
-  return freeFor(grp.member_ids).filter(
-    (e) => !q || e.number.toLowerCase().includes(q) || (e.name ?? "").toLowerCase().includes(q));
-});
-const found = computed(() => foundAll.value.slice(0, 8));
-const foundMore = computed(() => (foundAll.value.length > 8 ? foundAll.value.length : 0));
 const form = reactive({
   number: "", name: "", pin: "", moderator_pin: "", max_participants: 20, enabled: true,
   record: false, moderator_ids: [] as number[],
 });
-
-const label = (id: number) => {
-  const e = extensions.value.find((x) => x.id === id);
-  return e ? `${e.number} · ${e.name}` : String(id);
-};
-const freeFor = (ids: number[]) => extensions.value.filter((e) => !ids.includes(e.id));
-function addTo(ids: number[]) {
-  if (toAdd.value) ids.push(toAdd.value);
-  toAdd.value = 0;
-}
 
 async function load() {
   try {
     [rows.value, groups.value, extensions.value] = await Promise.all([
       api<RoomRow[]>("GET", "/api/conference-rooms"),
       api<ConfGroupRow[]>("GET", "/api/conference-groups"),
-      api<ExtensionRow[]>("GET", "/api/extensions"),
+      api<ExtensionRow[]>("GET", "/api/conference-directory"),
     ]);
   } catch (e) {
     error.value = (e as Error).message;
@@ -267,87 +179,15 @@ async function remove(r: RoomRow) {
   await load();
 }
 
-// ---- живой состав ----
-const liveDlg = ref<HTMLDialogElement | null>(null);
-const liveRoom = ref<RoomRow | null>(null);
-const people = ref<ConfPerson[]>([]);
-const absent = ref<{ number: string; name: string; status: string }[]>([]);
-const liveError = ref("");
-const liveInfo = ref("");
-const inviteGroup = ref(0);
-let timer: number | undefined;
-
-const two = (n: number) => String(n).padStart(2, "0");
-const clock = (iso: string) => {
-  const d = new Date(iso);
-  return `${two(d.getHours())}:${two(d.getMinutes())}`;
-};
-const duration = (s: number) =>
-  s >= 3600 ? `${Math.floor(s / 3600)} ч ${two(Math.floor((s % 3600) / 60))} мин`
-    : `${Math.floor(s / 60)} мин ${two(s % 60)} с`;
-
-async function refreshLive() {
-  if (!liveRoom.value) return;
-  try {
-    const r = await api<{ participants: ConfPerson[]; absent: { number: string; name: string; status: string }[] }>("GET", `/api/conference-rooms/${liveRoom.value.id}/live`);
-    people.value = r.participants;
-    absent.value = r.absent ?? [];
-    liveError.value = "";
-  } catch (e) {
-    liveError.value = (e as Error).message;
-  }
-}
-async function openLive(r: RoomRow) {
-  liveRoom.value = r;
-  people.value = [];
-  absent.value = [];
-  liveInfo.value = "";
-  inviteGroup.value = 0;
-  liveDlg.value?.showModal();
-  await refreshLive();
-  timer = window.setInterval(refreshLive, 4000);
-}
-function stopLive() {
-  window.clearInterval(timer);
-  liveRoom.value = null;
-}
-onBeforeUnmount(stopLive);
-
-async function act(path: string, body?: object) {
-  liveError.value = "";
-  try {
-    return await api<Record<string, number>>("POST", `/api/conference-rooms/${liveRoom.value?.id}/${path}`, body);
-  } catch (e) {
-    liveError.value = (e as Error).message;
-    return null;
-  } finally {
-    await refreshLive();
-  }
-}
-const kick = (p: ConfPerson) => act("kick", { channel: p.channel });
-const mute = (p: ConfPerson) => act("mute", { channel: p.channel, muted: !p.muted });
-async function endAll() {
-  if (!confirm("Отключить всех участников и закрыть конференцию?")) return;
-  await act("end");
-}
-async function callAgain(number: string) {
-  const r = await act("call", { number });
-  if (r) liveInfo.value = r.called ? `Звоним на ${number}` : `${number} уже в комнате`;
-}
-async function invite() {
-  const r = await act("invite", { group_id: inviteGroup.value });
-  if (r) liveInfo.value = `Звонок идёт: ${r.called}, уже в комнате: ${r.already_in}, не удалось: ${r.failed}`;
-}
-
 // ---- группы участников ----
 const grpDlg = ref<HTMLDialogElement | null>(null);
 const grpId = ref<number | null>(null);
 const grpError = ref("");
-const grp = reactive({ name: "", member_ids: [] as number[] });
+const grp = reactive({ name: "", member_ids: [] as number[], muted_member_ids: [] as number[] });
+watch(() => grp.member_ids, ids => {grp.muted_member_ids=grp.muted_member_ids.filter(id=>ids.includes(id));}, {deep:true});
 function openGroup(g: ConfGroupRow | null) {
-  grpQuery.value = "";
   grpId.value = g?.id ?? null;
-  Object.assign(grp, { name: g?.name ?? "", member_ids: g?.members.map((m) => m.id) ?? [] });
+  Object.assign(grp, { name: g?.name ?? "", member_ids: g?.members.map((m) => m.id) ?? [], muted_member_ids: g?.members.filter(m=>m.start_muted).map(m=>m.id) ?? [] });
   grpDlg.value?.showModal();
 }
 async function saveGroup() {

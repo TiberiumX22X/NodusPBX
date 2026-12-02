@@ -95,6 +95,20 @@ class Session(IdMixin, Base):
     user_agent: Mapped[str | None] = mapped_column(Text)
 
 
+class PasswordRecovery(Base):
+    """Один действующий код на пользователя; открытый код в БД не хранится."""
+
+    __tablename__ = "password_recovery"
+
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    token_hash: Mapped[str] = mapped_column(String(128), unique=True)
+    password_fingerprint: Mapped[str] = mapped_column(String(128))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class AuditLog(IdMixin, Base):
     """Журнал действий. Только добавление: изменение и удаление запрещены триггером БД."""
 

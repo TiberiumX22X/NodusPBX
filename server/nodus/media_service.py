@@ -70,6 +70,11 @@ def message_packs(db: Session) -> dict[str, str]:
 
 def message_base(db: Session, key: str, own_id: int) -> str:
     """Путь сообщения: свой файл, если выбран, иначе звук языкового пакета."""
+    from nodus.sound_library import selected
+
+    override = selected(db, key)
+    if override is not None:
+        return override
     path = sound_base(db, own_id)
     if path:
         return path
@@ -86,6 +91,10 @@ def usages(db: Session, sound_id: int) -> list[str]:
     for k, sid in messages(db).items():
         if sid == sound_id:
             out.append(titles[k])
+    from nodus.sound_library import choices, events
+
+    labels = {e["key"]: e["label"] for e in events()}
+    out += [labels.get(k, k) for k, v in choices(db).items() if v == f"own:{sound_id}"]
     return out
 
 
@@ -153,17 +162,45 @@ def reload_moh() -> bool:
 def attach_messages(db: Session, plan: dict[str, Any], *, internal_caller: bool) -> None:
     """Добавляет в план пути сообщений: msg (при отказе, только своим абонентам) и msg_busy."""
     ids = messages(db)
+    from nodus.sound_library import selected
+
+    for key in ("conf_pin", "conf_invalid_pin", "vm_beep", "queue_welcome"):
+        plan["msg_" + key] = selected(db, key) or ""
     if plan.get("action") == "reject":
         if not internal_caller:
             return
         reason = plan.get("reason", "")
         if reason.startswith("Антифрод"):
             return
+        from nodus.sound_library import selected
+
+        specific = (
+            "forbidden"
+            if "прав" in reason.lower()
+            else "no_route"
+            if "маршрут" in reason.lower()
+            else ""
+        )
         key = "invalid_number" if reason in UNALLOCATED else "error"
+        if specific and selected(db, specific) is not None:
+            plan["msg"] = selected(db, specific)
+            return
         path = message_base(db, key, ids[key])
         if path:
             plan["msg"] = path
     elif plan.get("action") in ("dial", "queue"):
+        from nodus.sound_library import selected
+
+        for key in (
+            "no_answer",
+            "unavailable",
+            "queue_welcome",
+            "queue_timeout",
+            "conf_pin",
+            "conf_invalid_pin",
+            "vm_beep",
+        ):
+            plan["msg_" + key] = selected(db, key) or ""
         path = message_base(db, "busy", ids["busy"])
         if path:
             plan["msg_busy"] = path

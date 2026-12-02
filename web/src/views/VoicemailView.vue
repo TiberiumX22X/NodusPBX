@@ -5,6 +5,7 @@
       <div class="muted sub">Сообщения, оставленные тем, кто не дозвонился; ящики добавочных и пересылка на почту</div>
     </div>
   </header>
+  <SectionSettings section="vm" title="Голосовая почта" />
   <div v-if="error" role="alert" class="alert">{{ error }}</div>
   <div class="tabs" role="tablist">
     <button v-for="t in tabs" :key="t.id" role="tab" :aria-selected="tab === t.id" :title="t.tip"
@@ -91,6 +92,7 @@
 </template>
 
 <script setup lang="ts">
+import SectionSettings from "../components/SectionSettings.vue";
 import { whenFull as when } from "../format";
 import { computed, onMounted, onUnmounted, reactive, ref } from "vue";
 import { api, type SoundRow } from "../api";

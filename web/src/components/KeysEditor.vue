@@ -3,13 +3,13 @@
     <form v-if="device" method="dialog" @submit.prevent="save">
       <h2>Клавиши: {{ device.mac }}<span v-if="device.number"> · {{ device.number }}</span></h2>
       <p class="muted small">
-        Клавиши на самом аппарате и на панелях расширения (EXT) настраиваются здесь, каждая в своей зоне.
+        Клавиши на самом аппарате и на панелях расширения (EXT) настраиваются здесь, каждая в своей зоне. Для Fanvil J6 панель разделена на три страницы по 20 клавиш.
         Меняйте порядок кнопками или перетаскиванием за значок ⠿ — в пустую или на занятую клавишу (тогда они поменяются местами).
       </p>
       <div class="bar left">
         <label class="inl">Панели расширения (EXT)
-          <select title="Сколько панелей с дополнительными клавишами подключено к телефону; каждая даёт ещё 40 клавиш" aria-label="Панели расширения" :value="modules" @change="changeModules">
-            <option v-for="n in 5" :key="n" :value="n - 1">{{ n - 1 }}</option>
+          <select :title="`Одна панель: ${perModule} клавиш, страниц: ${layout.module_pages ?? 1}`" aria-label="Панели расширения" :value="modules" @change="changeModules">
+            <option v-for="n in (layout.max_modules ?? 4) + 1" :key="n" :value="n - 1">{{ n - 1 }}</option>
           </select>
         </label>
         <a :title="`Скачать все клавиши телефона в файле CSV (${filled} шт.)`" class="btn" :href="`/api/devices/${device.id}/keys.csv`" download>Экспорт CSV</a>
@@ -36,7 +36,7 @@
         <div v-for="p in range(z)" :key="p" class="krow" :class="{ empty: isEmpty(slots[p - 1]), over: dragOver === p }"
              @dragover.prevent="dragOver = p" @dragleave="dragOver = 0" @drop.prevent="drop(p)">
           <span :title="`Перетащите на другую клавишу, чтобы переставить настройку с клавиши ${p}`" class="grip" draggable="true" aria-label="Перетащить" @dragstart="drag = p" @dragend="drag = 0; dragOver = 0">⠿</span>
-          <span class="kn mono" :title="`Номер клавиши ${p} в настройке телефона`">{{ p }}</span>
+          <span class="kn mono" :title="`Номер клавиши ${p} в настройке телефона`">{{ layout.module_pages === 3 ? `F${p - z.from + 1}` : p }}</span>
           <input :title="`Внутренний номер, за которым следит клавиша ${p}`" v-model="slots[p - 1].number" class="mono" :aria-label="`Номер, клавиша ${p}`" placeholder="Номер" />
           <input :title="`Короткая подпись клавиши ${p} на экране телефона`" v-model="slots[p - 1].label" :aria-label="`Подпись, клавиша ${p}`" placeholder="Подпись" />
           <select title="BLF показывает занятость номера, «Линия» — дополнительная линия" v-model="slots[p - 1].mode" :aria-label="`Тип, клавиша ${p}`">
@@ -52,7 +52,7 @@
           </span>
         </div>
       </details>
-      <p v-if="modules" class="muted small">Клавиши панелей расширения сохраняются. В шаблоне Yealink они передаются (expansion_module), в шаблонах Grandstream пока нет: коды панелей на аппаратах не подтверждены.</p>
+      <p v-if="modules" class="muted small">Клавиши панелей расширения сохраняются. В шаблонах Fanvil J6 и Yealink они передаются в конфигурацию; в шаблонах Grandstream пока нет: коды панелей на аппаратах не подтверждены.</p>
       <div v-if="error" role="alert" class="alert">{{ error }}</div>
       <div class="row">
         <button title="Закрыть окно без сохранения изменений" type="button" @click="dlg?.close()">Отмена</button>
@@ -66,8 +66,8 @@
 import { computed, ref } from "vue";
 import { api, type DeviceRow } from "../api";
 import {
-  applyImport, emptySlot, fromSlots, insertGap, isEmpty, occupiedBeyond, PER_MODULE, removeShift, resize, swap, toSlots,
-  zonesOf, type KeyItem, type Slot, type Zone,
+  applyImport, emptySlot, fromSlots, insertGap, isEmpty, occupiedBeyond, moduleCapacity, removeShift, resize, swap, toSlots,
+  zonesOf, type KeyLayout, type KeyItem, type Slot, type Zone,
 } from "../keyGrid";
 
 const emit = defineEmits<{ saved: [] }>();
@@ -76,6 +76,8 @@ const file = ref<HTMLInputElement | null>(null);
 const device = ref<DeviceRow | null>(null);
 const own = ref(0);
 const modules = ref(0);
+const layout = ref<KeyLayout>({});
+const perModule = computed(() => moduleCapacity(layout.value));
 const slots = ref<Slot[]>([]);
 const error = ref("");
 const info = ref("");
@@ -85,7 +87,7 @@ const dragOver = ref(0);
 interface Parsed { keys: KeyItem[]; errors: { line: number; error: string }[]; modules_needed: number }
 const imp = ref<Parsed | null>(null);
 
-const zones = computed(() => zonesOf(own.value, modules.value));
+const zones = computed(() => zonesOf(own.value, modules.value, layout.value));
 const filled = computed(() => slots.value.filter((s) => !isEmpty(s)).length);
 const range = (z: Zone) => Array.from({ length: Math.max(0, Math.min(z.to, slots.value.length) - z.from + 1) }, (_, i) => z.from + i);
 const used = (z: Zone) => range(z).filter((p) => !isEmpty(slots.value[p - 1])).length;
@@ -93,8 +95,9 @@ const used = (z: Zone) => range(z).filter((p) => !isEmpty(slots.value[p - 1])).l
 function open(d: DeviceRow, ownKeys: number) {
   device.value = d;
   own.value = ownKeys;
+  layout.value = d.key_layout ?? {};
   modules.value = d.modules;
-  slots.value = toSlots(d.keys, ownKeys + PER_MODULE * d.modules);
+  slots.value = toSlots(d.keys, ownKeys + perModule.value * d.modules);
   error.value = info.value = "";
   imp.value = null;
   dlg.value?.showModal();
@@ -105,14 +108,14 @@ function reset() {
 }
 function setModules(n: number) {
   modules.value = n;
-  slots.value = resize(slots.value, own.value + PER_MODULE * n);
+  slots.value = resize(slots.value, own.value + perModule.value * n);
 }
 function changeModules(ev: Event) {
   // Сетку и число панелей меняем вместе, в одном обработчике: иначе страница на миг рисуется
   // с новым числом панелей, но со старой сеткой клавиш.
   const sel = ev.target as HTMLSelectElement;
   const n = Number(sel.value);
-  if (occupiedBeyond(slots.value, own.value + PER_MODULE * n)) {
+  if (occupiedBeyond(slots.value, own.value + perModule.value * n)) {
     error.value = "На убираемых панелях есть настроенные клавиши: сначала очистите их или перенесите выше.";
     sel.value = String(modules.value);
     return;
@@ -151,7 +154,7 @@ async function readFile(ev: Event) {
 }
 function applyFile(replace: boolean) {
   if (!imp.value) return;
-  if (imp.value.modules_needed > modules.value) setModules(Math.min(imp.value.modules_needed, 4));
+  if (imp.value.modules_needed > modules.value) setModules(Math.min(imp.value.modules_needed, layout.value.max_modules ?? 4));
   const r = applyImport(slots.value, imp.value.keys, replace);
   slots.value = r.slots;
   info.value = `Из файла применено клавиш: ${imp.value.keys.length - r.skipped}. Нажмите «Сохранить», чтобы записать.`;

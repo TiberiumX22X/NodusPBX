@@ -70,6 +70,16 @@ def plan_vars(plan: dict[str, Any]) -> dict[str, str]:
         "NODUS_MSG": plan.get("msg", ""),
         "NODUS_MSG_BUSY": plan.get("msg_busy", ""),
     }
+    for key in (
+        "no_answer",
+        "unavailable",
+        "queue_welcome",
+        "queue_timeout",
+        "conf_pin",
+        "conf_invalid_pin",
+        "vm_beep",
+    ):
+        v["NODUS_MSG_" + key.upper()] = plan.get("msg_" + key, "")
     for i, step in enumerate(plan.get("steps", []), start=1):
         v[f"NODUS_T{i}"] = "&".join(step["targets"])
         v[f"NODUS_TO{i}"] = str(step["timeout"])
@@ -119,6 +129,9 @@ def _log_call(db: Session, plan: dict[str, Any], uniqueid: str, caller: str, cal
     elif plan["action"] == "conference":
         # конференцию пишет сам ConfBridge целиком; файл задаёт тот, кто вошёл первым
         room = plan.get("room") or {}
+        from nodus.conference_planner import track_phone
+
+        track_phone(db, cdr, room["id"])
         if room.get("record") and not conference_service.is_active(room["number"]):
             rec = cdrs.recording_path(db, cdr)
     elif recording_policy.should_record(db, plan, caller, callee):
@@ -151,9 +164,11 @@ def _lang(db: Session) -> dict[str, str]:
     return {}
 
 
-def _limits(db: Session) -> dict[str, str]:
+def _limits(db: Session, caller: str | None = None) -> dict[str, str]:
     """Предел длительности вызова (защита от «зависших» звонков), 0 — без предела."""
-    return {"NODUS_MAXDUR": str(int(get_setting(db, "calls.max_duration_seconds")))}
+    from nodus.numbering_service import effective_max_duration
+
+    return {"NODUS_MAXDUR": str(effective_max_duration(db, caller))}
 
 
 def handle_route(db: Session, route: str, args: list[str]) -> dict[str, str]:
@@ -169,7 +184,7 @@ def handle_route(db: Session, route: str, args: list[str]) -> dict[str, str]:
         extra = _log_call(db, plan, _arg(args, 2), caller, dialled)
         db.commit()
         cid = {"NODUS_CID_NUM": shown["number"], "NODUS_CID_NAME": shown["name"]} if shown else {}
-        return {**plan_vars(plan), **extra, **_limits(db), **_lang(db), **cid}
+        return {**plan_vars(plan), **extra, **_limits(db, caller), **_lang(db), **cid}
     if route == "incoming":
         trunk = int(args[0]) if args[0].isdigit() else None
         plan = cp.plan_incoming(db, trunk, args[1], args[2])
@@ -204,6 +219,15 @@ def handle_route(db: Session, route: str, args: list[str]) -> dict[str, str]:
         for keep in ("NODUS_ATTEMPT", "NODUS_MARK"):  # учёт антифрода остаётся от первого плана
             v.pop(keep)
         return v
+    if route == "confcheck":
+        from nodus.conference_planner import check_join
+        from nodus.sound_library import CONF, choices, selected
+
+        result = check_join(db, _int(_arg(args, 0)))
+        assigned = choices(db)
+        for key in CONF:
+            result["NODUS_CF_" + key.upper()] = selected(db, "conf." + key, assigned) or ""
+        return result
     if route == "ringanswer":  # на звонок ответил телефон: номер записи и его канал
         cdr = db.get(Cdr, int(args[0])) if _arg(args, 0).isdigit() else None
         if cdr is not None and cdr.ended_at is None:
@@ -371,6 +395,7 @@ async def _sync_loop(engine: Engine) -> None:
                         "Записи не копируются на второй узел 3 раза подряд",
                         level="error",
                         details={"error": str(out.get("error"))[:300]},
+                        recovery_managed=True,
                     )
                 elif fails == 0:
                     events_service.resolve(db, "recsync_failed")
@@ -415,6 +440,7 @@ async def _archive_loop(engine: Engine) -> None:
                         "Файлы не отправляются во внешний архив 3 раза подряд",
                         level="warning",
                         details={"error": str(out.get("error"))[:300]},
+                        recovery_managed=True,
                     )
                 elif fails == 0:
                     events_service.resolve(db, "archive_failed")
@@ -457,6 +483,7 @@ async def _backup_loop(engine: Engine) -> None:
                         "Суточная резервная копия не сделана",
                         level="error",
                         details={"error": f"{type(e).__name__}: {e}"[:300]},
+                        recovery_managed=True,
                     )
                     db.commit()
                     return 3600  # повторять не чаще раза в час
@@ -614,7 +641,8 @@ async def _ldap_loop(engine: Engine) -> None:
                             res = {"error": str(e)}
                             events_service.emit(db, scope, f"{scope}_sync_failed",
                                                 f"Справочник из {title} не обновлён: {e}",
-                                                level="warning", dedupe_key=scope)  # fmt: skip
+                                                level="warning", dedupe_key=scope,
+                                                recovery_managed=True)  # fmt: skip
                         else:
                             events_service.resolve(db, f"{scope}_sync_failed", scope)
                         row = db.scalar(select(Setting).where(Setting.key == f"{scope}.last_sync"))
@@ -761,6 +789,19 @@ async def _reboot_loop(engine: Engine) -> None:
         await asyncio.sleep(60)
 
 
+async def _conference_loop(engine: Engine) -> None:
+    """Запуски конференций выполняются станцией, независимо от открытого браузера."""
+    from nodus.conference_planner import tick
+
+    await asyncio.sleep(15)
+    while True:
+        try:
+            await asyncio.to_thread(tick, engine)
+        except Exception:
+            log.exception("Ошибка расписания конференций")
+        await asyncio.sleep(15)
+
+
 async def serve(port: int | None = None, host: str = "127.0.0.1") -> None:
     engine = make_engine()
     if port is None:
@@ -785,6 +826,7 @@ async def serve(port: int | None = None, host: str = "127.0.0.1") -> None:
     trace_task = asyncio.create_task(_trace_loop(engine))  # noqa: F841
     stale_task = asyncio.create_task(_stale_loop(engine))  # noqa: F841
     reboot_task = asyncio.create_task(_reboot_loop(engine))  # noqa: F841
+    conference_task = asyncio.create_task(_conference_loop(engine))  # noqa: F841
     health_task = asyncio.create_task(health_service.watch(engine, "agi"))  # noqa: F841
     log.info("AGI слушает %s:%s", host, port)
     async with server:

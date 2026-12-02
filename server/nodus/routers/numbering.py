@@ -201,6 +201,8 @@ def list_directions(ctx: Ctx = Depends(edit)) -> list[dict[str, Any]]:
 
 @router.post("/directions", status_code=201)
 def create_direction(body: DirectionIn, ctx: Ctx = Depends(edit)) -> dict[str, Any]:
+    ns.write_lock(ctx.db)
+    _check_prefixes(ctx, body.prefixes)
     d = DialDirection(
         name=body.name,
         kind="prefix",
@@ -229,6 +231,8 @@ def create_direction(body: DirectionIn, ctx: Ctx = Depends(edit)) -> dict[str, A
 
 @router.put("/directions/{did}")
 def update_direction(did: int, body: DirectionIn, ctx: Ctx = Depends(edit)) -> dict[str, Any]:
+    ns.write_lock(ctx.db)
+    _check_prefixes(ctx, body.prefixes, did)
     d = ctx.db.get(DialDirection, did)
     if d is None:
         raise HTTPException(404, "Направление не найдено")
@@ -262,6 +266,7 @@ def update_direction(did: int, body: DirectionIn, ctx: Ctx = Depends(edit)) -> d
 
 @router.delete("/directions/{did}")
 def delete_direction(did: int, ctx: Ctx = Depends(edit)) -> dict[str, str]:
+    ns.write_lock(ctx.db)
     d = ctx.db.get(DialDirection, did)
     if d is None:
         raise HTTPException(404, "Направление не найдено")
@@ -317,9 +322,9 @@ def _profile_view(ctx: Ctx, p: DialProfile) -> dict[str, Any]:
         )
     }
     users = ctx.db.scalars(
-        select(Extension.id).where(Extension.profile_id == p.id, Extension.is_deleted.is_(False))
+        select(Extension).where(Extension.profile_id == p.id, Extension.is_deleted.is_(False))
     ).all()
-    groups = ctx.db.scalars(select(Group.id).where(Group.profile_id == p.id)).all()
+    groups = ctx.db.scalars(select(Group).where(Group.profile_id == p.id)).all()
     return {
         "id": p.id,
         "name": p.name,
@@ -328,6 +333,8 @@ def _profile_view(ctx: Ctx, p: DialProfile) -> dict[str, Any]:
         "cells": cells,
         "extensions": len(users),
         "groups": len(groups),
+        "assigned_extensions": [{"id": e.id, "number": e.number, "name": e.name} for e in users],
+        "assigned_groups": [{"id": g.id, "name": g.name} for g in groups],
     }
 
 
@@ -348,6 +355,7 @@ def list_profiles(ctx: Ctx = Depends(edit)) -> list[dict[str, Any]]:
 
 @router.post("/profiles", status_code=201)
 def create_profile(body: ProfileIn, ctx: Ctx = Depends(edit)) -> dict[str, Any]:
+    ns.write_lock(ctx.db)
     p = DialProfile(
         name=body.name,
         description=body.description,
@@ -375,6 +383,7 @@ def create_profile(body: ProfileIn, ctx: Ctx = Depends(edit)) -> dict[str, Any]:
 
 @router.put("/profiles/{pid}")
 def update_profile(pid: int, body: ProfileIn, ctx: Ctx = Depends(edit)) -> dict[str, Any]:
+    ns.write_lock(ctx.db)
     p = _profile_or_404(ctx, pid)
     p.name, p.description, p.max_call_seconds = body.name, body.description, body.max_call_seconds
     p.updated_by = ctx.user.id
@@ -398,6 +407,7 @@ def update_profile(pid: int, body: ProfileIn, ctx: Ctx = Depends(edit)) -> dict[
 
 @router.put("/profiles/{pid}/matrix")
 def set_matrix(pid: int, body: MatrixIn, ctx: Ctx = Depends(edit)) -> dict[str, Any]:
+    ns.write_lock(ctx.db)
     p = _profile_or_404(ctx, pid)
     known = {d.id for d in ctx.db.scalars(select(DialDirection))}
     if set(body.cells) - known:
@@ -431,6 +441,7 @@ def set_matrix(pid: int, body: MatrixIn, ctx: Ctx = Depends(edit)) -> dict[str, 
 
 @router.delete("/profiles/{pid}")
 def delete_profile(pid: int, ctx: Ctx = Depends(edit)) -> dict[str, str]:
+    ns.write_lock(ctx.db)
     p = _profile_or_404(ctx, pid)
     v = _profile_view(ctx, p)
     if v["extensions"] or v["groups"]:
@@ -456,6 +467,14 @@ class ExceptionIn(BaseModel):
     profile_id: int | None = None  # пусто — для всех
     pattern: str
     allow: bool = True
+    match_type: str = "prefix"
+
+    @field_validator("match_type")
+    @classmethod
+    def _match(cls, value: str) -> str:
+        if value not in ("prefix", "exact"):
+            raise ValueError("Выберите точный номер или начало номера")
+        return value
 
     @field_validator("pattern")
     @classmethod
@@ -464,7 +483,13 @@ class ExceptionIn(BaseModel):
 
 
 def _exc_view(r: DialRule) -> dict[str, Any]:
-    return {"id": r.id, "profile_id": r.profile_id, "pattern": r.pattern, "allow": r.allow}
+    return {
+        "id": r.id,
+        "profile_id": r.profile_id,
+        "pattern": r.pattern,
+        "allow": r.allow,
+        "match_type": r.match_type,
+    }
 
 
 @router.get("/exceptions")
@@ -477,10 +502,15 @@ def list_exceptions(ctx: Ctx = Depends(edit)) -> list[dict[str, Any]]:
 
 @router.post("/exceptions", status_code=201)
 def create_exception(body: ExceptionIn, ctx: Ctx = Depends(edit)) -> dict[str, Any]:
+    ns.write_lock(ctx.db)
     if body.profile_id is not None:
         _profile_or_404(ctx, body.profile_id)
     r = DialRule(
-        profile_id=body.profile_id, pattern=body.pattern, allow=body.allow, updated_by=ctx.user.id
+        profile_id=body.profile_id,
+        pattern=body.pattern,
+        allow=body.allow,
+        match_type=body.match_type,
+        updated_by=ctx.user.id,
     )
     ctx.db.add(r)
     try:
@@ -503,6 +533,7 @@ def create_exception(body: ExceptionIn, ctx: Ctx = Depends(edit)) -> dict[str, A
 
 @router.delete("/exceptions/{rid}")
 def delete_exception(rid: int, ctx: Ctx = Depends(edit)) -> dict[str, str]:
+    ns.write_lock(ctx.db)
     r = ctx.db.get(DialRule, rid)
     if r is None or r.direction_id is not None:
         raise HTTPException(404, "Исключение не найдено")
@@ -518,6 +549,44 @@ def delete_exception(rid: int, ctx: Ctx = Depends(edit)) -> dict[str, str]:
     ctx.db.delete(r)
     ctx.db.commit()
     return {"status": "deleted"}
+
+
+def _check_prefixes(ctx: Ctx, prefixes: list[str], skip: int | None = None) -> None:
+    for row in ctx.db.scalars(select(DialDirection).where(DialDirection.id != (skip or 0))):
+        overlap = set(prefixes) & set(row.prefixes or [])
+        if overlap:
+            raise HTTPException(
+                409, f"Префикс {sorted(overlap)[0]} уже задан у направления «{row.name}»"
+            )
+
+
+@router.put("/exceptions/{rid}")
+def update_exception(rid: int, body: ExceptionIn, ctx: Ctx = Depends(edit)) -> dict[str, Any]:
+    ns.write_lock(ctx.db)
+    row = ctx.db.get(DialRule, rid)
+    if row is None or row.direction_id is not None:
+        raise HTTPException(404, "Исключение не найдено")
+    if body.profile_id is not None:
+        _profile_or_404(ctx, body.profile_id)
+    for key, value in body.model_dump().items():
+        setattr(row, key, value)
+    row.updated_by = ctx.user.id
+    try:
+        ctx.db.flush()
+    except IntegrityError as exc:
+        ctx.db.rollback()
+        raise HTTPException(409, "Такое исключение уже есть") from exc
+    write_audit(
+        ctx.db,
+        "exception_changed",
+        user_id=ctx.user.id,
+        object_type="exception",
+        object_id=rid,
+        details=body.model_dump(),
+        ip=ctx.ip,
+    )
+    ctx.db.commit()
+    return _exc_view(row)
 
 
 # ---- проверка набора -----------------------------------------------------------------------

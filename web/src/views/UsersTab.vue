@@ -3,6 +3,13 @@
     <button title="Создаёт учётную запись: логин, роль и временный пароль" class="primary" @click="openAdd">Добавить пользователя</button>
   </div>
   <div v-if="error" role="alert" class="alert">{{ error }}</div>
+  <section v-if="recovery" class="card pad" aria-label="Код восстановления">
+    <h2>Восстановление доступа: {{ recovery.login }}</h2>
+    <p>Передайте код пользователю лично. Он действует до {{ formatTime(recovery.expires_at) }}, используется один раз и заменяет прежний код. Пароль и второй фактор пока не изменены.</p>
+    <label class="field">Одноразовый код<input title="Одноразовый код: передайте пользователю лично" class="mono" :value="recovery.code" readonly autocomplete="off" /></label>
+    <p>На экране входа пользователь нажимает «Забыли пароль?» и сам задаёт новый пароль.</p>
+    <button title="Скрыть код восстановления с экрана" @click="recovery = null">Скрыть код</button>
+  </section>
   <section class="card scroll">
     <table>
       <thead>
@@ -27,6 +34,7 @@
           <td class="actions">
             <button title="Снимает блокировку входа после неудачных попыток; пользователь сможет войти снова" v-if="u.locked" @click="act(u, 'unlock')">Разблокировать</button>
             <button title="Задаёт временный пароль; все сессии пользователя будут завершены" @click="openReset(u)">Новый пароль</button>
+            <button v-if="u.is_active" :disabled="issuing" title="Выдать одноразовый код на 15 минут; пользователь сам выберет новый пароль" @click="issueRecovery(u)">Код восстановления</button>
             <button title="Удаляет второй фактор; при следующем входе пользователю придётся настроить его заново" v-if="u.has_totp" @click="resetTotp(u)">Сбросить 2FA</button>
             <button title="Запрещает пользователю вход в систему; учётная запись останется, её можно включить снова" v-if="u.is_active && u.id !== myId" class="danger" @click="setActive(u, false)">Отключить</button>
             <button title="Возвращает пользователю возможность входить в систему" v-else-if="!u.is_active" @click="setActive(u, true)">Включить</button>
@@ -106,6 +114,16 @@ function state(u: UserRow) {
   if (!u.is_active) return { text: "Отключён", color: "var(--err)" };
   if (u.locked) return { text: "Заблокирован", color: "var(--err)" };
   return { text: "Активен", color: "var(--ok)" };
+}
+
+const recovery = ref<{ login: string; code: string; expires_at: string } | null>(null);
+const issuing = ref(false);
+async function issueRecovery(u: UserRow) {
+  if (!confirm(`Выдать код восстановления для ${u.login}? Прежний код перестанет действовать.`)) return;
+  error.value = ""; recovery.value = null; issuing.value = true;
+  try { recovery.value = await api("POST", `/api/users/${u.id}/recovery-code`); }
+  catch (e) { error.value = (e as Error).message; }
+  finally { issuing.value = false; }
 }
 
 async function load() {

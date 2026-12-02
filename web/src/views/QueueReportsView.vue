@@ -1,10 +1,11 @@
 <template>
   <header class="head">
     <div>
-      <h1>Очереди и SLA</h1>
+      <h1>Отчёты по очередям</h1>
       <div class="muted sub">Ожидание, потери, уровень сервиса (SLA) и нагрузка по часам по данным очередей Asterisk</div>
     </div>
   </header>
+  <SectionSettings section="queues" title="SLA и отчёт" />
   <div v-if="error" role="alert" class="alert">{{ error }}</div>
 
   <div class="filters">
@@ -68,10 +69,11 @@
       </tbody>
     </table>
   </section>
-  <div class="muted small">SLA — доля поступивших звонков, на которые ответили за заданное число секунд (Настройки → Очереди). Недельный отчёт на почту включается там же.</div>
+  <div class="muted small">SLA — доля поступивших звонков, на которые ответили за заданное число секунд (Журнал и отчёты → Отчёты по очередям → Настройки). Недельный отчёт на почту включается там же.</div>
 </template>
 
 <script setup lang="ts">
+import SectionSettings from "../components/SectionSettings.vue";
 import { computed, onMounted, ref } from "vue";
 import { api } from "../api";
 

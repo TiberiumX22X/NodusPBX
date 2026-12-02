@@ -13,7 +13,7 @@ Environment=NODUS_ENV_FILE=@ETC@/nodus.env
 Environment=NODUS_WATCH=1
 WorkingDirectory=@PREFIX@/app
 # сертификат из базы кладётся на диск от root (+), затем портал стартует с HTTPS, если он включён
-ExecStartPre=-+@PREFIX@/venv/bin/python -m nodus.cli tls-sync
+ExecStartPre=+@PREFIX@/venv/bin/python -m nodus.cli tls-sync
 ExecStart=@PREFIX@/venv/bin/uvicorn nodus.main:app --host ${NODUS_HOST} --port ${NODUS_PORT} $NODUS_SSL_ARGS
 Restart=on-failure
 # потолок памяти: при утечке перезапустится одна служба, а не вся станция

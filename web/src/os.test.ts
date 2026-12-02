@@ -54,10 +54,11 @@ describe("OsTab", () => {
     const calls = mockApi();
     const w = mount(OsTab);
     await flushPromises();
-    const f = w.findAll("form")[1].findAll("input");
+    const form = w.findAll("form").at(-1)!;
+    const f = form.findAll("input");
     await f[1].setValue("ntp1.example.ru, ntp2.example.ru");
-    await w.findAll("form")[1].find("select").setValue("Europe/Moscow");
-    await w.findAll("form")[1].trigger("submit");
+    await form.find("select").setValue("Europe/Moscow");
+    await form.trigger("submit");
     await flushPromises();
     const post = calls.find((c) => c.u === "/api/os/system");
     expect(post?.b).toMatchObject({ hostname: "pbx1", timezone: "Europe/Moscow", ntp_servers: ["ntp1.example.ru", "ntp2.example.ru"] });

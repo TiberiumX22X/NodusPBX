@@ -155,7 +155,7 @@ def check(db: Session) -> None:
             events_service.emit(db, "resources", "memory_high",
                                 f"{title}: занято {last.rss_kb // 1024} МБ памяти "
                                 f"(порог {warn_kb // 1024} МБ)", level="warning",
-                                dedupe_key=service)  # fmt: skip
+                                dedupe_key=service, recovery_managed=True)  # fmt: skip
         else:
             events_service.resolve(db, "memory_high", service)
         g = growth_mb_day(window(db, service))
@@ -163,7 +163,8 @@ def check(db: Session) -> None:
             events_service.emit(db, "resources", "memory_growth",
                                 f"{title}: память растёт примерно на {g:.0f} МБ в сутки — "
                                 "возможна утечка", level="warning", dedupe_key=service,
-                                details={"mb_per_day": round(g)})  # fmt: skip
+                                details={"mb_per_day": round(g)},
+                                recovery_managed=True)  # fmt: skip
         else:
             events_service.resolve(db, "memory_growth", service)
         if last.fds is not None and last.fds > fds_warn:
@@ -174,6 +175,7 @@ def check(db: Session) -> None:
                 f"{title}: открыто {last.fds} файлов и соединений (порог {fds_warn})",
                 level="warning",
                 dedupe_key=service,
+                recovery_managed=True,
             )
         else:
             events_service.resolve(db, "fds_high", service)

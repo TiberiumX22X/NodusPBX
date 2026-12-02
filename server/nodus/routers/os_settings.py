@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ipaddress
+import json
+import time
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -13,9 +15,11 @@ from sqlalchemy import select
 from nodus import apply_service as ap
 from nodus import os_service as osv
 from nodus import station
+from nodus import vip_apply as vip
 from nodus.audit import write_audit
 from nodus.deps import Ctx, require_permission
 from nodus.models import Setting
+from nodus.os_apply import OsError
 from nodus.settings_store import get_setting
 
 router = APIRouter(prefix="/api/os", tags=["os"])
@@ -37,9 +41,38 @@ class SystemIn(BaseModel):
     ntp_servers: list[str] | None = Field(default=None, max_length=4)
 
 
-def _submit(action: str) -> None:
+class VipIn(BaseModel):
+    interface: str
+    address: str
+    prefix: int = Field(ge=8, le=30)
+
+
+class VipActionIn(BaseModel):
+    confirm: bool = False
+
+
+def _vip_state() -> dict[str, Any]:
+    # Тот же root-owned каталог, который уже используется для статуса помощника.
     try:
-        ap.submit(action)
+        d = json.loads((ap.state_file().parent / "vip.json").read_text(encoding="utf-8"))
+        if not isinstance(d, dict):
+            return {}
+    except (OSError, ValueError):
+        return {}
+    ch = d.get("change") or {}
+    if ch.get("state") == "pending":
+        ch["seconds_left"] = max(0, int(ch.get("deadline", 0)) - int(time.time()))
+    return d
+
+
+def _vip_blocked() -> bool:
+    d = _vip_state()
+    return bool(d.get("active") or (d.get("change") or {}).get("state") == "pending")
+
+
+def _submit(action: str, **fields: Any) -> None:
+    try:
+        ap.submit(action, **fields)
     except ap.ApplyError as e:
         raise HTTPException(e.status, e.message) from e
 
@@ -50,6 +83,7 @@ def state(ctx: Ctx = Depends(manage)) -> dict[str, Any]:
     d["ha"] = station.ha_status() is not None
     d["rollback_seconds"] = get_setting(ctx.db, "os.rollback_seconds")
     d["sip_bind"] = get_setting(ctx.db, "network.sip_bind")
+    d["vip"] = _vip_state()
     return d
 
 
@@ -61,6 +95,9 @@ def change(ctx: Ctx = Depends(manage)) -> dict[str, Any]:
 
 @router.post("/network", status_code=202)
 def network(body: NetworkIn, ctx: Ctx = Depends(manage)) -> dict[str, Any]:
+    if _vip_blocked():
+        raise HTTPException(409, "Сначала выключите общий IP и подтвердите изменение, "
+                                 "затем меняйте основную сеть")
     if station.ha_status() is not None:
         raise HTTPException(
             409, "Станция работает в паре: адрес узла записан в настройках пары. "
@@ -97,6 +134,44 @@ def network(body: NetworkIn, ctx: Ctx = Depends(manage)) -> dict[str, Any]:
     write_audit(ctx.db, "os_network_started", user_id=ctx.user.id, object_type="os",
                 details={"interface": body.interface, "address": str(addr), "gateway": str(gw)},
                 ip=ctx.ip)  # fmt: skip
+    ctx.db.commit()
+    return ap.job()
+
+
+@router.post("/vip", status_code=202)
+def vip_save(body: VipIn, ctx: Ctx = Depends(manage)) -> dict[str, Any]:
+    if station.ha_status() is not None or _vip_blocked():
+        raise HTTPException(409, "Параметры общего IP меняются только вне HA "
+                                 "и при выключенном адресе")
+    try:
+        params = vip.validate(body.model_dump())
+    except (ValueError, OsError) as e:
+        raise HTTPException(422, str(e)) from e
+    if body.interface not in {i["name"] for i in osv.interfaces()}:
+        raise HTTPException(422, "Такого сетевого интерфейса нет")
+    _submit("vip-save", vip=params)
+    write_audit(ctx.db, "vip_save_started", user_id=ctx.user.id, object_type="os",
+                details=params, ip=ctx.ip)
+    ctx.db.commit()
+    return ap.job()
+
+
+@router.post("/vip/{action}", status_code=202)
+def vip_action(action: str, body: VipActionIn, ctx: Ctx = Depends(manage)) -> dict[str, Any]:
+    if action not in ("activate", "deactivate", "confirm", "revert"):
+        raise HTTPException(404, "Неизвестное действие общего IP")
+    fields: dict[str, Any] = {}
+    if action in ("activate", "deactivate"):
+        if station.ha_status() is not None:
+            raise HTTPException(409, "Общий IP пары управляется в разделе «Узлы»")
+        if not body.confirm:
+            raise HTTPException(409, "Подтвердите, что адрес освобождён на всех узлах прежней АТС")
+        if (osv.netchange() or {}).get("state") == "pending":
+            raise HTTPException(409, "Сначала подтвердите изменение основной сети")
+        fields["vip"] = {"confirm": True,
+                         "wait": int(get_setting(ctx.db, "os.rollback_seconds"))}
+    _submit(f"vip-{action}", **fields)
+    write_audit(ctx.db, f"vip_{action}_started", user_id=ctx.user.id, object_type="os", ip=ctx.ip)
     ctx.db.commit()
     return ap.job()
 

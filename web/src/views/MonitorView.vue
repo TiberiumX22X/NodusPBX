@@ -1,13 +1,14 @@
 <template>
   <header class="head">
     <div>
-      <h1>Дашборд</h1>
+      <h1>Главная</h1>
       <div class="muted sub">Состояние добавочных и звонки сейчас · {{ live ? "обновляется сразу, как что-то изменилось" : "обновляется каждые 5 секунд" }}</div>
     </div>
     <div class="bar"><span class="muted small">{{ updated ? `Обновлено ${updated}` : "" }}</span></div>
   </header>
   <div v-if="error" role="alert" class="alert">{{ error }}</div>
 
+  <p v-if="can('nodes.manage')"><a href="#/readiness" title="Открыть общую проверку настроек АТС без звонков и изменений">Проверить готовность АТС</a></p>
   <StationCard v-if="can('audit.view')" />
 
   <div v-if="data" class="stats">

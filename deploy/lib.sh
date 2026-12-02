@@ -29,6 +29,55 @@ install_python() {  # $1 prefix, $2 папка с wheels (может не сущ
 
 load_env() { set -a; . "$1"; set +a; }
 
+# Read after every service start: an update/rollback/restore can change TLS mode.
+# The same file is materialized by tls-sync and read by nodus.service.
+portal_health_url() {  # $1 directory containing nodus.env and tls/uvicorn.env
+  local host=${NODUS_HOST:-127.0.0.1} scheme=http port=${NODUS_PORT:-8000} saved_port
+  saved_port=$(sed -n 's/^NODUS_PORT=\([0-9][0-9]*\)$/\1/p' "$1/tls/uvicorn.env" 2>/dev/null | head -n1) || true
+  [ -z "$saved_port" ] || port=$saved_port
+  case "$host" in
+    0.0.0.0) host=127.0.0.1 ;;
+    ::) host='[::1]' ;;
+    \[*\]) ;;
+    *:*) host="[$host]" ;;
+  esac
+  if grep -Eq '^NODUS_SSL_ARGS=.*--ssl-certfile([[:space:]]|=)' "$1/tls/uvicorn.env" 2>/dev/null; then
+    scheme=https
+  fi
+  printf '%s://%s:%s/api/health' "$scheme" "$host" "$port"
+}
+
+portal_healthy() {
+  local url tls=()
+  url=$(portal_health_url "$1")
+  # Internal readiness probe must also work with the station's self-signed cert.
+  # Browser/phone certificate verification is not changed by this probe.
+  case "$url" in https:*) tls=(--insecure) ;; esac
+  curl --noproxy '*' --connect-timeout 2 --max-time 4 -fsS "${tls[@]}" \
+    -o /dev/null "$url"
+}
+
+# The separate phone listener is always plaintext HTTP, even with portal TLS enabled.
+provision_healthy() {
+  local host=${NODUS_HOST:-127.0.0.1} port
+  port=$(sed -n 's/^NODUS_PROVISION_PORT=\([0-9][0-9]*\)$/\1/p' "$1/provision.env" 2>/dev/null | head -n1) || true
+  [ -n "$port" ] || return 1
+  case "$host" in
+    0.0.0.0) host=127.0.0.1 ;;
+    ::) host='[::1]' ;;
+    \[*\]) ;;
+    *:*) host="[$host]" ;;
+  esac
+  curl --noproxy '*' --connect-timeout 2 --max-time 4 -fsS -o /dev/null "http://$host:$port/health"
+}
+
+web_services_healthy() {  # $1 config directory, $2 installed prefix
+  portal_healthy "$1" || return 1
+  if [ "${SYSTEMD:-1}" -eq 1 ] && [ -f "$2/app/deploy/nodus-provision.service" ]; then
+    provision_healthy "$1" || return 1
+  fi
+}
+
 migrate_and_grant() {  # $1 prefix; окружение уже загружено
   (cd "$1/app" && "$1/venv/bin/alembic" upgrade head)
   "$1/venv/bin/python" -m nodus.dbsetup grants --url "$NODUS_MIGRATE_URL"
@@ -44,6 +93,7 @@ ensure_optional_packages() {
   command -v ffmpeg >/dev/null 2>&1 || need+=(ffmpeg)
   command -v nft >/dev/null 2>&1 || [ -x /usr/sbin/nft ] || need+=(nftables)
   command -v gdb >/dev/null 2>&1 || need+=(gdb)  # трассировка падений Asterisk
+  command -v arping >/dev/null 2>&1 || need+=(iputils-arping)
   [ ${#need[@]} -eq 0 ] && return 0
   say "Установка дополнительных пакетов: ${need[*]}"
   DEBIAN_FRONTEND=noninteractive apt-get update -q >/dev/null 2>&1 || true
@@ -67,6 +117,7 @@ ensure_base_packages() {
   # для пары узлов (общий адрес и проверка соседей из портала): без них «Включить общий адрес» не сработает
   command -v keepalived >/dev/null 2>&1 || need+=(keepalived)
   command -v ping >/dev/null 2>&1 || need+=(iputils-ping)
+  command -v arping >/dev/null 2>&1 || need+=(iputils-arping)
   [ ${#need[@]} -eq 0 ] && return 0
   say "Установка недостающих пакетов: ${need[*]}"
   DEBIAN_FRONTEND=noninteractive apt-get update -q || true
@@ -165,6 +216,14 @@ install_apply_helper() {
     sed "s|@ETC@|$2|g; s|@PREFIX@|$1|g" "$1/app/deploy/nodus.service" > /etc/systemd/system/nodus.service
   fi
   sed "s|@ETC@|$2|g; s|@PREFIX@|$1|g" "$1/app/deploy/nodus-net-guard.service" > /etc/systemd/system/nodus-net-guard.service
+  sed "s|@ETC@|$2|g; s|@PREFIX@|$1|g" "$1/app/deploy/nodus-vip-guard.service" > /etc/systemd/system/nodus-vip-guard.service
+  if [ -f "$1/app/deploy/nodus-provision.service" ]; then
+    sed "s|@ETC@|$2|g; s|@PREFIX@|$1|g" "$1/app/deploy/nodus-provision.service" > /etc/systemd/system/nodus-provision.service
+    systemctl enable nodus-provision.service >/dev/null 2>&1 || true
+  else
+    systemctl disable --now nodus-provision.service >/dev/null 2>&1 || true
+    rm -f "$2/web-ports.ready"
+  fi
   sed "s|@ETC@|$2|g; s|@PREFIX@|$1|g" "$1/app/deploy/nodus-fw.service" > /etc/systemd/system/nodus-fw.service
   # после перезагрузки: неподтверждённая версия Asterisk не висит бесконечно (откат по сроку)
   sed "s|@ETC@|$2|g; s|@PREFIX@|$1|g" "$1/app/deploy/nodus-ast-boot.service" > /etc/systemd/system/nodus-ast-boot.service
@@ -173,6 +232,7 @@ install_apply_helper() {
   cp "$1/app/deploy/nodus-cores.path" /etc/systemd/system/nodus-cores.path
   systemctl daemon-reload
   systemctl enable nodus-net-guard.service >/dev/null 2>&1 || true
+  systemctl enable nodus-vip-guard.service >/dev/null 2>&1 || true
   systemctl enable nodus-fw.service >/dev/null 2>&1 || true
   systemctl enable nodus-ast-boot.service >/dev/null 2>&1 || true
   systemctl enable --now nodus-apply.path >/dev/null 2>&1 || true

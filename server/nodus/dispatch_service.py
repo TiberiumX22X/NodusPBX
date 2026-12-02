@@ -164,12 +164,14 @@ def _hit(tokens: list[str], *fields: str | None) -> bool:
     return all(t in hay for t in tokens)
 
 
-def directory_search(db: Session, q: str) -> list[dict[str, Any]]:
+def directory_search(db: Session, q: str,
+                     states: dict[str, dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """Поиск по всем номерам станции: по номеру или по словам из названия (без регистра)."""
     tokens = _tokens(q)
     if not tokens:
         return []
-    states = {r["number"]: r for r in board(db)}
+    if states is None:
+        states = {r["number"]: r for r in board(db)}
     out: list[dict[str, Any]] = []
 
     def add(kind: str, number: str, name: str, extra: str = "") -> None:
@@ -227,20 +229,27 @@ def _check_ext(db: Session, ext: str) -> None:
         raise DispatchError("Ваш добавочный не найден или отключён", 422)
 
 
-async def _bridged_channel(ami: Ami, ext: str) -> str | None:
+async def _bridged_channel(ami: Ami, ext: str, selected: str = "") -> str | None:
     rows = await ami.action_list("CoreShowChannels")
+    matches = []
     for r in rows:
         ch = r.get("Channel", "")
         if re.match(rf"^PJSIP/{re.escape(ext)}-[0-9a-fA-F]+$", ch) and r.get("BridgeId"):
-            return ch
-    return None
+            matches.append(ch)
+    if selected:
+        if selected not in matches:
+            raise DispatchError("Выбранный разговор уже завершён или не принадлежит вашему номеру")
+        return selected
+    if len(matches) > 1:
+        raise DispatchError("У номера несколько разговоров: выберите, какой перевести")
+    return matches[0] if matches else None
 
 
-async def _transfer(ext: str, target: str) -> None:
+async def _transfer(ext: str, target: str, selected: str = "") -> None:
     ami = ami_factory()
     await ami.connect()
     try:
-        ch = await _bridged_channel(ami, ext)
+        ch = await _bridged_channel(ami, ext, selected)
         if ch is None:
             raise DispatchError("У вашего номера нет разговора, который можно перевести")
         res = await ami.action("BlindTransfer", Channel=ch, Context="from-internal", Exten=target)
@@ -250,14 +259,14 @@ async def _transfer(ext: str, target: str) -> None:
         await ami.close()
 
 
-def transfer(db: Session, ext: str, target: str) -> str:
+def transfer(db: Session, ext: str, target: str, selected: str = "") -> str:
     """Переводит текущий разговор добавочного ext на номер target (без предупреждения)."""
     target = _check_target(target)
     _check_ext(db, ext)
     if target == ext:
         raise DispatchError("Нельзя перевести вызов на свой же номер", 422)
     try:
-        asyncio.run(_transfer(ext, target))
+        asyncio.run(_transfer(ext, target, selected))
     except AmiError as e:
         raise DispatchError(str(e), 503) from e
     return target
@@ -280,7 +289,13 @@ def pickup(db: Session, ext: str, target: str) -> None:
     _check_ext(db, ext)
     if target == ext:
         raise DispatchError("Нельзя перехватить звонок на свой номер", 422)
-    row = next((r for r in board(db) if r["number"] == target), None)
+    from nodus import dispatch_live
+
+    channels = dispatch_live.snapshot(ami_factory)
+    if channels is None:
+        raise DispatchError("Не удалось проверить звонок через Asterisk: повторите позже", 503)
+    current = dispatch_live.state(db, "", channels)["board"]
+    row = next((r for r in current if r["number"] == target), None)
     if row is None:
         raise DispatchError("Такого добавочного нет", 422)
     if row["state"] != "ringing":

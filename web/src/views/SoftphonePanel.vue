@@ -1,8 +1,8 @@
 <template>
   <section class="card pad">
     <h2>Телефон в браузере</h2>
-    <div v-if="!secure" class="alert" role="alert">Микрофон в браузере работает только по HTTPS. Включите HTTPS портала (Обслуживание → Сертификаты) и откройте портал по https://.</div>
-    <div v-else-if="!options.length" class="muted">Нет номеров для телефона в браузере. Включите «Телефон в браузере» в карточке нужного добавочного (Номерной план → Добавочные).</div>
+    <div v-if="!secure" class="alert" role="alert">Микрофон в браузере работает только по HTTPS. Включите HTTPS портала (Безопасность → Сертификаты HTTPS) и откройте портал по https://.</div>
+    <div v-else-if="!options.length" class="muted">Нет номеров для телефона в браузере. Включите «Телефон в браузере» в карточке нужного добавочного (Сотрудники и номера → Добавочные).</div>
     <template v-else>
       <div class="setting-line">
         <label for="sp-ext">Номер</label>

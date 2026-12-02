@@ -23,13 +23,18 @@ from sqlalchemy.orm import Mapped, mapped_column
 from nodus.db import AuditFieldsMixin, Base, IdMixin, SoftDeleteMixin
 
 
-class PhoneModel(IdMixin, AuditFieldsMixin, Base):
+class PhoneModel(IdMixin, AuditFieldsMixin, SoftDeleteMixin, Base):
     """Модель телефона. Новая модель добавляется данными: шаблон хранится в базе."""
 
     __tablename__ = "phone_models"
     __table_args__ = (
         CheckConstraint("key_count >= 0", name="key_count"),
-        UniqueConstraint("name"),
+        Index(
+            "uq_phone_models_name_alive",
+            "name",
+            unique=True,
+            postgresql_where=text("NOT is_deleted"),
+        ),
     )
 
     name: Mapped[str] = mapped_column(String(128))
@@ -44,6 +49,9 @@ class PhoneModel(IdMixin, AuditFieldsMixin, Base):
     )
     template_body: Mapped[str] = mapped_column(Text, default="", server_default="")
     key_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    key_layout: Mapped[dict] = mapped_column(
+        JSONB, default=dict, server_default=text("'{}'::jsonb")
+    )
     # параметры шаблона: часовой пояс, язык, формат даты, VLAN, пароль администратора (шифр.)
     params: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
     firmware_file: Mapped[str | None] = mapped_column(String(255))

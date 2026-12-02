@@ -234,6 +234,7 @@ def _count_failure(db: Session, error: str) -> None:
             f"Расшифровка не удаётся: {streak} записей подряд, последняя причина: "
             f"{error.strip().splitlines()[0][:200] if error.strip() else 'не указана'}",
             level="warning", details={"streak": streak},
+            recovery_managed=True,
         )  # fmt: skip
 
 
@@ -294,7 +295,8 @@ def do_reload(db: Session, loader: Callable[[str], Any] | None = None) -> bool:
     if ok:
         events_service.resolve(db, "transcribe_model")
     elif msg.startswith("Модель не загрузилась"):  # остальное — не готова установка (см. health)
-        events_service.emit(db, "transcribe", "transcribe_model", msg, level="warning")
+        events_service.emit(db, "transcribe", "transcribe_model", msg, level="warning",
+                            recovery_managed=True)
     return ok
 
 

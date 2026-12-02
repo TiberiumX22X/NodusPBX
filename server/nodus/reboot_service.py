@@ -71,7 +71,9 @@ def collect(
     for d in db.scalars(q):
         enc = (models[d.model_id].params or {}).get("admin_password_enc")
         reason = None
-        if not d.last_ip:
+        if (models[d.model_id].vendor or "").lower() == "fanvil":
+            reason = "unsupported_vendor"
+        elif not d.last_ip:
             reason = "no_ip"
         elif not enc:
             reason = "no_password"

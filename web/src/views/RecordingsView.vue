@@ -2,9 +2,10 @@
   <header class="head">
     <div>
       <h1>Записи разговоров</h1>
-      <div class="muted sub">Все записи одним списком · слушать и скачивать можно здесь же · срок хранения задаётся в «Настройках»</div>
+      <div class="muted sub">Все записи одним списком · слушать и скачивать можно здесь же · настройки хранения и записи доступны ниже</div>
     </div>
   </header>
+  <SectionSettings section="rec" title="Запись и хранение" />
   <div v-if="error" role="alert" class="alert">{{ error }}</div>
 
   <section class="card filters">
@@ -67,6 +68,7 @@
 </template>
 
 <script setup lang="ts">
+import SectionSettings from "../components/SectionSettings.vue";
 import TranscribeButton from "../components/TranscribeButton.vue";
 import { onMounted, reactive, ref, watch } from "vue";
 import { api, type CallRow } from "../api";

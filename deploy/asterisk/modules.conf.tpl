@@ -14,3 +14,20 @@ noload=cel_odbc.so
 noload=cdr_pgsql.so
 noload=cel_pgsql.so
 noload=pbx_dundi.so
+; NodusPBX uses its own provisioning, directory sync and call journal.
+; Keep res_http_websocket and res_pjsip_transport_websocket for the web softphone.
+noload=res_config_ldap.so
+noload=res_phoneprov.so
+noload=res_pjsip_phoneprov_provider.so
+noload=chan_websocket.so
+noload=cdr_custom.so
+noload=cel_custom.so
+noload=cdr_sqlite3_custom.so
+noload=cel_sqlite3_custom.so
+noload=res_hep.so
+noload=res_hep_rtcp.so
+noload=res_hep_pjsip.so
+noload=pbx_ael.so
+noload=app_adsiprog.so
+noload=app_getcpeid.so
+noload=res_adsi.so

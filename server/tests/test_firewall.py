@@ -64,7 +64,7 @@ def test_auto_setup_opens_services_to_station_networks(env):
     st = env.get("/api/firewall").json()
     assert all(s["mode"] == "nets" and s["nets"] for s in st["services"])
     prev = env.post("/api/firewall/preview").json()
-    assert {s["service"] for s in prev["summary"]} == {"portal", "ssh", "sip", "rtp"}
+    assert {s["service"] for s in prev["summary"]} == set(fw.SERVICE_TITLES)
 
 
 def test_apply_refuses_when_admin_would_be_locked_out(env, monkeypatch):
@@ -72,7 +72,7 @@ def test_apply_refuses_when_admin_would_be_locked_out(env, monkeypatch):
     env.post("/api/firewall/nets", json={"name": "Далёкая", "cidr": "203.0.113.0/24"})
     nets = env.get("/api/firewall").json()["nets"]
     services = {
-        k: {"mode": "nets", "nets": [nets[0]["id"]]} for k in ("portal", "ssh", "sip", "rtp")
+        k: {"mode": "nets", "nets": [nets[0]["id"]]} for k in fw.SERVICE_TITLES
     }
     assert env.put("/api/firewall/services", json={"services": services}).status_code == 200
     r = env.post("/api/firewall/apply")
@@ -110,6 +110,7 @@ def test_confirm_revert_disable_need_state(env):
 
 def test_services_validation_and_closed_portal_blocked(env):
     bad = {
+        "provisioning": {"mode": "all", "nets": []},
         "portal": {"mode": "x", "nets": []},
         "ssh": {"mode": "all", "nets": []},
         "sip": {"mode": "all", "nets": []},
@@ -120,7 +121,7 @@ def test_services_validation_and_closed_portal_blocked(env):
     env.put("/api/firewall/services", json={"services": bad})
     r = env.post("/api/firewall/apply")
     assert r.status_code == 422 and "нельзя закрыть" in r.json()["detail"]
-    unknown = {k: {"mode": "nets", "nets": [999]} for k in ("portal", "ssh", "sip", "rtp")}
+    unknown = {k: {"mode": "nets", "nets": [999]} for k in fw.SERVICE_TITLES}
     assert env.put("/api/firewall/services", json={"services": unknown}).status_code == 422
 
 

@@ -52,6 +52,7 @@
 import { computed, onUnmounted, ref } from "vue";
 import { api } from "../api";
 import { can } from "../session";
+import { visibleMenu } from "../navigation";
 interface Result {
   kind: string;
   id: number;
@@ -69,26 +70,20 @@ const labels: Record<string, string> = {
   extension: "Добавочный",
   employee: "Сотрудник",
 };
-const navigation = [
-  ["devices", "Телефоны и устройства", "devices.edit"],
-  ["phoneprofiles", "Профили телефонов", "devices.edit"],
-  ["models", "Модели и шаблоны", "devices.edit"],
-  ["firmware", "Прошивки", "devices.edit"],
-  ["extensions", "Добавочные", "extensions.edit"],
-  ["directory", "Справочник сотрудников", "extensions.edit"],
-  ["calls", "Журнал звонков", "reports.view"],
-  ["monitor", "Дашборд", "reports.view"],
-  ["settings", "Настройки", "settings.edit"],
-  ["maintenance", "Обслуживание и обновление", "nodes.manage"],
-  ["nodes", "Узлы и отказоустойчивость", "nodes.manage"],
-  ["routing", "Транки и маршруты", "routes.edit"],
+const phoneSections = [
+  ["phoneprofiles", "Профили аппаратов"], ["keytemplates", "Клавиши телефонов"],
+  ["models", "Модели и шаблоны"], ["firmware", "Прошивки"],
 ];
+const navigation = computed(() => [
+  ...visibleMenu(can).flatMap(group => group.items.map(item => [item.id, item.title])),
+  ...(can("devices.edit") ? phoneSections : []),
+  ...(can("extensions.edit") ? [["extensions?tab=ranges", "Диапазоны добавочных"]] : []),
+]);
 const sections = computed(() =>
   q.value.trim()
-    ? navigation
+    ? navigation.value
         .filter(
-          ([id, title, perm]) =>
-            can(perm!) &&
+          ([id, title]) =>
             `${id} ${title}`
               .toLocaleLowerCase()
               .includes(q.value.trim().toLocaleLowerCase()),

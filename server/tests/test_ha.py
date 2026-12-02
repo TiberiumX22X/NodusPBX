@@ -104,7 +104,7 @@ def test_on_event_promote_starts_services_in_order():
     n = node("standby", None)
     assert n.on_event("master") == ha.PROMOTE
     names = [c[-1] for c in n.sh.calls if c[:2] == ["systemctl", "start"]]
-    assert names == ["nodus", "nodus-agi", "asterisk"]  # сначала портал, потом AGI, потом Asterisk
+    assert names == ["nodus", "nodus-provision", "nodus-agi", "asterisk"]
     assert ["PROMOTE"] in n.sh.calls and ["ROLES"] in n.sh.calls
 
 

@@ -40,3 +40,22 @@ describe("PhoneControl", () => {
     expect(w.findAll("button, input").filter((e) => !e.attributes("title"))).toHaveLength(0);
   });
 });
+
+
+it("провижен требует подтверждения возможной перезагрузки", async () => {
+  const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, headers: new Headers({"content-type":"application/json"}), json: async () => ({results:[{device_id:5,mac:dev.mac,ok:true}]}), text: async () => "" });
+  vi.stubGlobal("fetch", fetchMock);
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const w = mount(PhoneControl);
+  (w.vm as unknown as {open:(d:DeviceRow)=>void}).open(dev);
+  await w.vm.$nextTick();
+  const button = w.findAll("button").find(b=>b.text()==="Обновить настройку")!;
+  await button.trigger("click");
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining("перезагружаются"));
+  confirm.mockReturnValue(true);
+  await button.trigger("click");
+  await vi.waitFor(()=>expect(fetchMock).toHaveBeenCalled());
+  expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ids:[5],command:"sync",confirm:true});
+  confirm.mockRestore();
+});

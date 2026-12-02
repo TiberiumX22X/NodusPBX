@@ -51,7 +51,7 @@
           </td>
           <td class="actions">
             <button title="Открыть единую карточку: сотрудник, номер, профиль, клавиши, диагностика и замена" class="mini" @click="phoneCard?.open(d)">Карточка</button>
-            <button :title="`Изменить модель и номер устройства ${d.mac}`" class="mini" @click="openDlg(d)">Изменить</button>
+            <button :title="`Исправить MAC, изменить модель и номер устройства ${d.mac}`" class="mini" @click="openDlg(d)">Изменить</button>
             <button :title="`Управление телефоном ${d.mac}: обновить настройку, перезагрузить, завершить вызов, позвонить, сброс`" class="mini" @click="ctl?.open(d)">Управление</button>
             <button :title="`Перезагрузить телефон ${d.mac}; если на нём идёт разговор, станция спросит, прерывать ли его`" class="mini" @click="rebootOne(d)">Перезагрузить</button>
             <button :title="`Клавиши телефона ${d.mac}: на аппарате и на панелях расширения, экспорт и импорт`" class="mini" :disabled="!ownKeys(d)" @click="keysEd?.open(d, ownKeys(d))">Клавиши{{ d.keys.length ? ` (${d.keys.length})` : "" }}</button>
@@ -76,8 +76,9 @@
     <form class="form" @submit.prevent="save">
       <h2>{{ editId ? "Устройство" : "Новое устройство" }}</h2>
       <label class="field">MAC
-        <input title="MAC-адрес телефона, 12 шестнадцатеричных цифр, например 00:15:65:AA:00:01; после создания не меняется" v-model="form.mac" class="mono" required :disabled="!!editId" placeholder="00:15:65:AA:00:01" />
+        <input title="MAC-адрес телефона, 12 шестнадцатеричных цифр, например 00:15:65:AA:00:01; можно исправить ошибку без удаления устройства" v-model="form.mac" class="mono" required placeholder="00:15:65:AA:00:01" />
       </label>
+      <p v-if="editId" class="muted small">При исправлении MAC номер, профиль и клавиши сохраняются. Прежний MAC перестанет получать настройку; адрес и сведения о получении настройки будут сброшены. Для замены физического аппарата используйте «Заменить аппарат» в карточке.</p>
       <label class="field">Модель
         <select title="Модель определяет шаблон настройки и число программируемых кнопок" v-model.number="form.model_id" required>
           <option :value="0" disabled>Выберите модель</option>
@@ -162,7 +163,7 @@
           <input title="IP-адрес или имя станции, которое телефоны будут использовать для регистрации; обычно адрес этой станции в сети телефонов" v-model="sipServer" class="mono" placeholder="например 192.168.2.150" />
         </label>
         <div class="row"><button title="Сохранить адрес в настройках станции и заново показать конфигурацию" class="primary" type="button" :disabled="!sipServer.trim()" @click="saveServer">Сохранить и показать</button></div>
-        <div class="muted small">Адрес можно изменить позже: Настройки → Телефоны.</div>
+        <div class="muted small">Адрес можно изменить позже: Телефоны → Автонастройка телефонов → Настройки.</div>
       </div>
       <pre v-else-if="!cfgError" class="out mono small">{{ cfgText }}</pre>
       <div class="muted small">В конфигурации есть пароль SIP; просмотр записан в журнал действий.</div>
@@ -208,6 +209,7 @@ const error = ref("");
 const dlg = ref<HTMLDialogElement | null>(null);
 const dlgError = ref("");
 const editId = ref<number | null>(null);
+const originalMac = ref("");
 const form = reactive({
   profile_id: null as number | null, params: {} as Record<string, unknown>,
   mac: "", model_id: 0, extension_id: 0, extension2_id: 0, key_template_id: 0, note: "", modules: 0,
@@ -251,6 +253,7 @@ async function runImport(dry: boolean) {
   }
 }
 const REASONS: Record<string, string> = {
+  unsupported_vendor: "удалённая перезагрузка этой модели пока не подтверждена",
   no_ip: "ещё не получал настройку (нет адреса)", no_password: "не задан пароль администратора модели",
   busy: "сейчас разговаривает",
 };
@@ -309,7 +312,7 @@ async function bulk(c: PhoneCommand) {
   notice.value = "";
   if (c.confirm && !confirm(c.confirm)) return;
   try {
-    const r = await api<CommandResult>("POST", "/api/devices/command", { ids: selected.value, command: c.id });
+    const r = await api<CommandResult>("POST", "/api/devices/command", { ids: selected.value, command: c.id, confirm: !!c.confirm });
     const bad = r.results.filter((x) => !x.ok).map((x) => `${x.mac}: ${x.error}`);
     notice.value = `${c.label}: выполнено ${r.results.length - bad.length} из ${r.results.length}.` + (bad.length ? ` Не удалось: ${bad.join("; ")}` : "");
   } catch (e) {
@@ -344,6 +347,7 @@ onUnmounted(() => window.removeEventListener("hashchange", openFromHash));
 
 function openDlg(d: DeviceRow | null) {
   editId.value = d?.id ?? null;
+  originalMac.value = d?.mac ?? "";
   Object.assign(form, {
     profile_id: d?.profile_id ?? null, params: { ...d?.params },
     mac: d?.mac ?? "", model_id: d?.model_id ?? 0, extension_id: d?.extension_id ?? 0,
@@ -359,6 +363,7 @@ async function save() {
     return;
   }
   const body = {
+    ...(editId.value ? { expected_mac: originalMac.value } : {}),
     profile_id: form.profile_id, params: form.params,
     mac: form.mac, model_id: form.model_id, extension_id: form.extension_id || null,
     extension2_id: form.extension_id ? form.extension2_id || null : null,
@@ -366,6 +371,9 @@ async function save() {
     note: form.note || null, modules: form.modules,
     keys: form.keys.filter((k) => k.number.trim()).map((k) => ({ ...k, label: k.label || null })),
   };
+  const macKey = (s: string) => s.replace(/[^0-9a-f]/gi, "").toLowerCase();
+  if (editId.value && macKey(form.mac) !== macKey(originalMac.value)
+    && !confirm(`Исправить MAC ${originalMac.value} на ${form.mac}? Прежний MAC перестанет получать настройку, номер и клавиши сохранятся.`)) return;
   try {
     if (editId.value) await api("PUT", `/api/devices/${editId.value}`, body);
     else await api("POST", "/api/devices", body);

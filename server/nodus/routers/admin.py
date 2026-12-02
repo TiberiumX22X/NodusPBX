@@ -23,6 +23,8 @@ audit_view = require_permission("audit.view")
 
 # Границы значений. Сами значения лежат в БД; здесь только защита от опасных вводов.
 BOUNDS: dict[str, tuple[int, int]] = {
+    "portal.port": (1024, 65535),
+    "provisioning.http_port": (1024, 65535),
     "syslog.port": (1, 65535),
     "security.fail_burst": (0, 100000),
     "logs.warn_mb": (0, 1000000),
@@ -223,7 +225,7 @@ def _validate(key: str, value: Any, current: Any) -> None:
     if (
         key == "provisioning.base_url"
         and value
-        and not re.fullmatch(r"https?://[A-Za-z0-9_.-]{1,200}(:\d{1,5})?", value)
+        and not re.fullmatch(r"http://[A-Za-z0-9_.-]{1,200}(:\d{1,5})?", value)
     ):
         raise HTTPException(422, "Адрес вида http://10.0.0.5:8080 (без пути и пробелов)")
     if key == "provisioning.base_url" and re.search(
@@ -297,6 +299,17 @@ def _apply(ctx: Ctx, values: dict[str, Any]) -> dict[str, Any]:
             raise
     merged = {r.key: r.value for r in ctx.db.scalars(select(Setting))}
     merged.update(values)
+    if values.keys() & {"portal.port", "provisioning.http_port"}:
+        if merged["portal.port"] == merged["provisioning.http_port"]:
+            raise HTTPException(422, "Порт портала и порт HTTP-автонастройки должны различаться")
+        from nodus import fw_apply
+
+        changed_ports = any(rows[k].value != values[k] for k in values
+                            if k in ("portal.port", "provisioning.http_port"))
+        protected = merged.get("firewall.enabled") or fw_apply.read_state().get("enabled")
+        if changed_ports and protected:
+            raise HTTPException(422, "При включённой сетевой защите порты нельзя менять "
+                                "через общие настройки")
     if values.keys() & {"calls.max_concurrent", "calls.pool_regular", "paging.sip_pool"}:
         pools = merged["calls.pool_regular"] + merged["paging.sip_pool"]
         if pools > merged["calls.max_concurrent"]:

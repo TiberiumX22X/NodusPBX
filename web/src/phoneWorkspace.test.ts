@@ -52,7 +52,7 @@ describe("Подключение и пакетное назначение", () =
   });
   it("общий поиск не предлагает разделы без права", async () => {
     const w = mount(GlobalSearch); await w.get('input[type="search"]').setValue("Профили"); await w.find("form").trigger("submit"); await flushPromises();
-    expect(w.text()).toContain("Профили телефонов");
+    expect(w.text()).toContain("Профили аппаратов");
     expect(w.find('a[href="#/settings"]').exists()).toBe(false);
     await w.get('input[type="search"]').setValue("Настройки"); await w.find("form").trigger("submit"); await flushPromises();
     expect(w.find('a[href="#/settings"]').exists()).toBe(false); w.unmount();

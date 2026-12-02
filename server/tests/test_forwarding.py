@@ -159,3 +159,144 @@ def test_bad_condition(admin, cond):
     r = admin.post("/api/forwards", json={"extension_ids": [a["id"]], "condition": cond,
                    "dest_type": "extension", "dest_id": b["id"]})  # fmt: skip
     assert r.status_code == 422
+
+def test_preview_read_only_and_replacement(admin):
+    a, b = mk_ext(admin, '1001', 'А'), mk_ext(admin, '1002', 'Б')
+    put(admin, a, b)
+    before = admin.get('/api/forwards').json()
+    body = {'extension_ids': [a['id']], 'condition': 'always', 'dest_type': 'external',
+            'dest_number': '89001112233'}
+    r = admin.post('/api/forwards/preview', json=body)
+    assert r.status_code == 200 and r.json()['ok'] is False
+    item = r.json()['items'][0]
+    assert item['replace'] is True and item['previous']['dest_id'] == b['id']
+    assert item['errors'] and 'маршрут' in item['errors'][0].lower()
+    assert admin.get('/api/forwards').json() == before
+    body['enabled'] = False
+    result = admin.post('/api/forwards/preview', json=body).json()
+    assert result['ok'] is True and result['items'][0]['warnings']
+
+
+def test_preview_checks_each_owner_and_loops(admin):
+    a, b = mk_ext(admin, '1001', 'А'), mk_ext(admin, '1002', 'Б')
+    put(admin, b, a)
+    body = {'extension_ids': [a['id'], b['id']], 'dest_type': 'extension', 'dest_id': b['id']}
+    result = admin.post('/api/forwards/preview', json=body).json()
+    assert result['ok'] is False
+    assert all(item['errors'] for item in result['items'])
+    assert len(admin.get('/api/forwards').json()) == 1
+
+
+def test_disable_all_preserves_rules_and_audits(admin):
+    from sqlalchemy import func, select
+
+    from nodus.models import AuditLog
+    a, b = mk_ext(admin, '1001', 'А'), mk_ext(admin, '1002', 'Б')
+    put(admin, a, b, note='Замещение')
+    put(admin, a, b, condition='busy')
+    before = admin.get('/api/forwards').json()
+    assert admin.post(f"/api/forwards/extension/{a['id']}/disable").json() == {'count': 2}
+    after = admin.get('/api/forwards').json()
+    assert len(after) == 2 and all(not r['enabled'] for r in after)
+    assert [(r['id'], r['dest_id'], r['note']) for r in before] == [(r['id'], r['dest_id'], r['note']) for r in after]
+    with Session(admin.engine) as db:
+        assert db.scalar(select(func.count()).select_from(AuditLog).where(AuditLog.action == 'forward_disabled')) == 2
+    assert admin.post(f"/api/forwards/extension/{a['id']}/disable").json() == {'count': 0}
+
+
+def test_forwarding_only_permission_catalog(admin, fake_clock):
+    client = admin
+    mk_ext(admin, "1001", "Сотрудник")
+    from sqlalchemy import select
+
+    from nodus.models import Permission, Role, RolePermission
+    with Session(client.engine) as db:
+        role = Role(name='forwarding_only')
+        db.add(role)
+        db.flush()
+        permission_id = db.scalar(select(Permission.id).where(Permission.code == 'forwarding.edit'))
+        db.add(RolePermission(role_id=role.id, permission_id=permission_id))
+        db.commit()
+    make_user(client.engine, 'forwarder', role='forwarding_only')
+    assert login(client, 'forwarder').status_code == 200
+    assert client.get('/api/extensions').status_code == 403
+    r = client.get('/api/forwards/catalog')
+    assert r.status_code == 200 and set(r.json()) == {'extensions', 'groups'}
+    assert set(r.json()['extensions'][0]) == {'id', 'number', 'name'}
+    assert client.get('/api/forwards').status_code == 200
+
+
+def test_forwarding_endpoints_require_permission(client, fake_clock):
+    make_user(client.engine, 'viewer', role='operator')
+    login(client, 'viewer')
+    assert client.get('/api/forwards/catalog').status_code == 403
+    assert client.post('/api/forwards/preview', json={'extension_ids': [1], 'dest_type': 'external', 'dest_number': '89001112233'}).status_code == 403
+    assert client.post('/api/forwards/extension/1/disable').status_code == 403
+
+def test_preview_disabled_destination_and_empty_group(admin):
+    from nodus.models import Extension, RingGroup
+    a, b = mk_ext(admin, '1001', 'А'), mk_ext(admin, '1002', 'Б')
+    with Session(admin.engine) as db:
+        db.get(Extension, b['id']).status = 'disabled'
+        g = RingGroup(number='2000', name='Пустая группа')
+        db.add(g)
+        db.commit()
+        gid = g.id
+    for kind, target in [('extension', b['id']), ('ring_group', gid)]:
+        body = {'extension_ids': [a['id']], 'dest_type': kind, 'dest_id': target}
+        result = admin.post('/api/forwards/preview', json=body).json()
+        assert result['ok'] is False and result['items'][0]['errors']
+    assert admin.get('/api/forwards').json() == []
+
+def test_temporary_returns_original_without_worker(admin, fake_clock):
+    from datetime import timedelta
+
+    from nodus import clock
+    from nodus.stationtime import station_tz
+    a, b, c = mk_ext(admin,'1001','А'), mk_ext(admin,'1002','Б'), mk_ext(admin,'1003','В')
+    put(admin,a,b)
+    with Session(admin.engine) as db:
+        now=clock.utcnow().astimezone(station_tz(db)).replace(tzinfo=None)
+    body={'extension_ids':[a['id']],'dest_type':'extension','dest_id':c['id'],'temporary_mode':True,
+          'starts_at':(now+timedelta(minutes=1)).isoformat(),'ends_at':(now+timedelta(minutes=2)).isoformat()}
+    assert admin.post('/api/forwards',json=body).status_code==201
+    with Session(admin.engine) as db:
+        assert fwd.active_rules(db,a['id'])['always'].dest_id==b['id']
+    fake_clock.advance(60)
+    with Session(admin.engine) as db:
+        assert fwd.active_rules(db,a['id'])['always'].dest_id==c['id']
+    fake_clock.advance(60)
+    with Session(admin.engine) as db:
+        assert fwd.active_rules(db,a['id'])['always'].dest_id==b['id']
+    assert admin.get('/api/forwards').json()[0]['dest_id']==b['id']
+
+
+def test_individual_no_answer_timer(admin):
+    a,b=mk_ext(admin,'1001','А'),mk_ext(admin,'1002','Б')
+    put(admin,a,b,condition='no_answer',timeout_seconds=17)
+    plan=internal(admin,'1002','1001')
+    assert plan['steps'][0]['timeout']==17
+    bad=admin.post('/api/forwards',json={'extension_ids':[a['id']],'dest_type':'extension','dest_id':b['id'],'timeout_seconds':1})
+    assert bad.status_code==422
+
+def test_new_temporary_and_cancel(admin, fake_clock):
+    from datetime import timedelta
+
+    from nodus import clock
+    from nodus.stationtime import station_tz
+    a,b=mk_ext(admin,'1001','А'),mk_ext(admin,'1002','Б')
+    with Session(admin.engine) as db:
+        end=clock.utcnow().astimezone(station_tz(db)).replace(tzinfo=None)+timedelta(minutes=1)
+    body={'extension_ids':[a['id']],'dest_type':'extension','dest_id':b['id'],'temporary_mode':True,'ends_at':end.isoformat()}
+    assert admin.post('/api/forwards',json=body).status_code==201
+    row=admin.get('/api/forwards').json()[0]
+    assert row['temporary_active'] is True and row['enabled'] is False
+    assert admin.put(f"/api/forwards/{row['id']}",json={'dest_type':'extension','cancel_temporary':True}).status_code==200
+    with Session(admin.engine) as db:
+        assert fwd.active_rules(db,a['id'])=={}
+    assert admin.post('/api/forwards',json=body).status_code==201
+    assert admin.post(f"/api/forwards/extension/{a['id']}/disable").json()=={'count':1}
+    with Session(admin.engine) as db:
+        assert fwd.active_rules(db,a['id'])=={}
+    body.pop('ends_at')
+    assert admin.post('/api/forwards',json=body).status_code==422

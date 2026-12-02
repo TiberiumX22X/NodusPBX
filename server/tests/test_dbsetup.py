@@ -87,6 +87,7 @@ def test_report_role_is_read_only_without_secrets(provisioned):
         "select secret_encrypted from user_totp",
         "select password_hash from users",
         "select * from sessions",
+        "select * from password_recovery",
     ):
         with pytest.raises(sa.exc.DBAPIError), eng.begin() as c:
             c.execute(sa.text(stmt))

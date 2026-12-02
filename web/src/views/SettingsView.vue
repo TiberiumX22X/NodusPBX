@@ -1,15 +1,17 @@
 <template>
-  <header class="head">
+  <header v-if="!embedded" class="head">
     <div>
-      <h1>Настройки</h1>
-      <div class="muted sub">Параметры станции. Ничего не зашито: все значения меняются здесь.</div>
+      <h1>{{ sectionOnly ? current.label : "Настройки станции" }}</h1>
+      <div class="muted sub">Общие параметры, ёмкость, сеть и SIP. Параметры рабочих разделов доступны рядом с ними.</div>
     </div>
   </header>
-  <ApplyBar :tick="applyTick" />
-  <div class="tabs" role="tablist">
-    <button :title="t.lead" v-for="t in TABS" :key="t.id" role="tab" :aria-selected="tab === t.id"
+  <ApplyBar v-if="!sectionOnly||tab==='phones'" :tick="applyTick" />
+  <div v-if="!sectionOnly" class="tabs" role="tablist">
+    <button :title="t.lead" v-for="t in visibleTabs" :key="t.id" role="tab" :aria-selected="tab === t.id"
       :class="['tab', { on: tab === t.id }]" @click="select(t.id)">{{ t.label }}</button>
   </div>
+  <p v-if="dirty" role="status" class="alert">Есть несохранённые изменения</p>
+  <p v-if="sectionOnly&&tab==='phones'" class="muted">Выдача настроек телефонам остаётся по HTTP. <a href="#/netsec" title="Открыть сети, которым разрешена выдача настроек телефонов">Сети телефонов</a> задаются в защите сети.</p>
   <section v-if="tab === 'disk'" class="card panel" aria-label="Состояние дисков">
     <div v-if="diskError" role="alert" class="alert">{{ diskError }}</div>
     <div v-for="p in disk?.partitions ?? []" :key="p.code" class="part">
@@ -39,7 +41,7 @@
   </section>
   <section v-if="tab === 'rec'" class="card panel" aria-label="Политика записи">
     <h2>Что записывать</h2>
-    <div class="muted">Режим задаётся отдельно для внутренних и внешних звонков. «Только выбранные» и «Все, кроме выбранных» работают по списку ниже: внутренний звонок попадает под список, если в нём участвует добавочный из списка; внешний — если он идёт через линию из списка или в нём участвует добавочный из списка. Конференции пока не записываются.</div>
+    <div class="muted">Режим задаётся отдельно для внутренних и внешних звонков. «Только выбранные» и «Все, кроме выбранных» работают по списку ниже: внутренний звонок попадает под список, если в нём участвует добавочный из списка; внешний — если он идёт через линию из списка или в нём участвует добавочный из списка. Запись конференций задаётся отдельно в настройках комнаты.</div>
     <div v-if="!policy?.enabled && policy" class="alert" role="note">Запись выключена общим выключателем (настройка recordings.enabled), режимы ниже не действуют.</div>
     <div v-if="policyError" role="alert" class="alert">{{ policyError }}</div>
     <template v-if="policy">
@@ -80,26 +82,31 @@
     <div class="muted">{{ current.lead }}</div>
     <label v-for="f in current.fields" :key="f.key" class="setting-line">
       <span class="lbl">{{ f.label }}<span class="muted hint">{{ f.hint }}</span></span>
-      <select :title="f.hint" v-if="opts(f)" v-model="values[f.key]" :aria-label="f.label">
+      <select :title="f.hint" v-if="opts(f)" :disabled="busy||!loaded" v-model="values[f.key]" :aria-label="f.label">
         <option v-for="c in opts(f)" :key="c[0]" :value="c[0]">{{ c[1] }}</option>
       </select>
-      <input :title="f.hint" v-else v-model="values[f.key]" :class="{ mono: f.number, num: f.number }"
+      <input :title="f.hint" v-else :disabled="busy||!loaded" v-model="values[f.key]" :class="{ mono: f.number, num: f.number }"
         :inputmode="f.number ? 'numeric' : undefined" :aria-label="f.label" />
     </label>
     <div v-if="error" role="alert" class="alert">{{ error }}</div>
     <div v-if="saved" role="status" class="ok-note">Сохранено</div>
-    <div><button title="Сохранить значения этой вкладки; часть изменений вступает в силу после применения" class="primary" :disabled="busy">Сохранить</button></div>
+    <div><button :title="['net','sip','phones'].includes(tab)?'Сохранить параметры; изменения портов требуют отдельного применения':'Сохранить параметры этого раздела'" class="primary" :disabled="busy||!loaded">Сохранить</button></div>
   </form>
   <BrandingPanel v-if="tab === 'gen'" />
+  <section v-if="!sectionOnly" class="card panel"><h2>Настройки рабочих разделов</h2><p class="muted">Эти параметры перенесены к соответствующим функциям.</p><ul><li v-for="location in settingsLocations" :key="location.id"><a :href="can(location.permission)?location.href:`#/settings?section=${location.id}`" :title="`Открыть настройки: ${location.title}`">{{ location.title }}</a> · {{ location.owner }}</li></ul></section>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import { api, type DiskState, type RecPolicy, type SettingRow } from "../api";
 import ApplyBar from "../components/ApplyBar.vue";
 import BrandingPanel from "../components/BrandingPanel.vue";
 import { loadBrand } from "../branding";
-import { refresh } from "../session";
+import { can, refresh } from "../session";
+import {settingsLocations} from "../settingsLocations";
+import {confirmDiscard,useUnsavedChanges} from "../unsavedChanges";
+const props=defineProps<{section?:string;embedded?:boolean}>();
+const emit=defineEmits<{dirty:[value:boolean]}>();
 
 import { opts, type Field } from "../settingsFields";
 const TABS: { id: string; label: string; lead: string; fields: Field[] }[] = [
@@ -137,7 +144,7 @@ const TABS: { id: string; label: string; lead: string; fields: Field[] }[] = [
     ],
   },
   {
-    id: "sip", label: "SIP", lead: "Порты, сроки регистрации, таймеры сессий и метки DSCP. Сроки регистрации, таймеры, проверка телефонов, DSCP голоса и предел длительности применяются сразу; порты и DSCP сигнализации — после кнопки «Применить сейчас» вверху страницы (разговоры на узле прервутся). Внешний адрес для NAT задаётся на вкладке «Сеть». Порт, который получают телефоны, указан на вкладке «Телефоны» и должен совпадать с портом UDP.",
+    id: "sip", label: "SIP", lead: "Порты, сроки регистрации, таймеры сессий и метки DSCP. Сроки регистрации, таймеры, проверка телефонов, DSCP голоса и предел длительности применяются сразу; порты и DSCP сигнализации — после кнопки «Применить сейчас» вверху страницы (разговоры на узле прервутся). Внешний адрес для NAT задаётся на вкладке «Сеть». Порт, который получают телефоны, указан в настройках автонастройки телефонов и должен совпадать с портом UDP.",
     fields: [
       { key: "sip.udp_port", label: "Порт UDP", hint: "Обычно 5060", number: true },
       { key: "sip.tcp_port", label: "Порт TCP", hint: "0 — TCP выключен", number: true },
@@ -169,7 +176,8 @@ const TABS: { id: string; label: string; lead: string; fields: Field[] }[] = [
       { key: "provisioning.sip_server", label: "Адрес SIP-сервера", hint: "Что получают телефоны: имя или IP" },
       { key: "provisioning.sip_port", label: "Порт SIP", hint: "Обычно 5060", number: true },
       { key: "provisioning.ntp_server", label: "Сервер времени", hint: "Можно оставить пустым" },
-      { key: "provisioning.base_url", label: "Адрес веб-сервера для телефонов", hint: "Например http://10.0.0.5:8080; нужен для справочника на экране" },
+      { key: "provisioning.base_url", label: "HTTP-адрес автонастройки", hint: "Например http://10.0.0.5:8000; отдельная HTTP-служба телефонов, HTTPS портала на неё не влияет" },
+      { key: "provisioning.http_port", label: "Порт HTTP-автонастройки", hint: "После изменения обновите адрес выше и DHCP option 66, затем примените сетевые настройки", number: true },
     ],
   },
   {
@@ -238,7 +246,11 @@ const TABS: { id: string; label: string; lead: string; fields: Field[] }[] = [
   },
 ];
 
-const tab = ref("gen");
+const requested=props.section??new URLSearchParams(window.location.hash.split("?")[1]).get("section")??"";
+const sectionOnly=TABS.some(t=>t.id===requested);
+const visibleTabs=TABS.filter(t=>!settingsLocations.some(location=>location.id===t.id));
+const tab = ref(sectionOnly?requested:"gen");
+const loaded=ref(false);
 const current = computed(() => TABS.find((t) => t.id === tab.value)!);
 const values = reactive<Record<string, string>>({});
 const original = reactive<Record<string, unknown>>({});
@@ -252,8 +264,11 @@ async function load() {
     const rows = await api<SettingRow[]>("GET", "/api/settings");
     for (const r of rows) {
       original[r.key] = r.value;
-      values[r.key] = Array.isArray(r.value) ? r.value.join(", ") : String(r.value);
+      values[r.key] = Array.isArray(r.value) ? r.value.join(", ") : String(r.value ?? "");
     }
+    loaded.value=true;
+    if(tab.value==="rec")await loadPolicy();
+    if(tab.value==="disk")await loadDisk();
   } catch (e) {
     error.value = (e as Error).message;
   }
@@ -300,6 +315,7 @@ const MODES: [string, string][] = [
   ["all", "Все звонки"], ["none", "Не записывать"], ["selected", "Только выбранные"], ["except", "Все, кроме выбранных"],
 ];
 const policy = ref<RecPolicy | null>(null);
+const policyBaseline=ref("");
 const policyError = ref("");
 const policySaved = ref(false);
 const policyBusy = ref(false);
@@ -315,6 +331,7 @@ async function loadPolicy() {
   policySaved.value = false;
   try {
     policy.value = await api<RecPolicy>("GET", "/api/recording-policy");
+    policyBaseline.value=JSON.stringify(policy.value);
   } catch (e) {
     policyError.value = (e as Error).message;
   }
@@ -332,6 +349,7 @@ async function savePolicy() {
       extension_ids: policy.value.extensions.filter((e) => e.listed).map((e) => e.id),
       trunk_ids: policy.value.trunks.filter((t) => t.listed).map((t) => t.id),
     });
+    policyBaseline.value=JSON.stringify(policy.value);
     policySaved.value = true;
   } catch (e) {
     policyError.value = (e as Error).message;
@@ -340,7 +358,15 @@ async function savePolicy() {
   }
 }
 
+const dirty=computed(()=>loaded.value&&(current.value.fields.some(f=>(values[f.key]??"").trim()!==show(f.key))||!!policyBaseline.value&&JSON.stringify(policy.value)!==policyBaseline.value));
+const leaving=computed(()=>dirty.value||busy.value||policyBusy.value);
+useUnsavedChanges(leaving);
+watch(dirty,value=>emit("dirty",value));
+
 function select(id: string) {
+  if(id===tab.value||busy.value||policyBusy.value)return;
+  if(dirty.value&&!confirmDiscard())return;
+  policy.value=null;policyBaseline.value="";
   tab.value = id;
   if (id === "rec") void loadPolicy();
   if (id === "disk") void loadDisk();

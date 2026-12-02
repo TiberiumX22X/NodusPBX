@@ -69,9 +69,10 @@ def attach(db: Session, plan: dict[str, Any], ext: Extension) -> None:
     except OSError:
         log.warning("Не удалось создать папку %s", folder)
     stamp = clock.utcnow().strftime("%Y%m%d-%H%M%S")
+    from nodus.sound_library import selected
     plan["voicemail"] = {
         "ext": ext.number,
-        "greeting": _greeting(db, box.greeting_sound_id),
+        "greeting": _greeting(db, box.greeting_sound_id) or selected(db,"vm_greeting") or "",
         "file": os.path.join(folder, f"{stamp}-{secrets.token_hex(3)}"),
         "max": int(get_setting(db, "voicemail.max_seconds")),
     }

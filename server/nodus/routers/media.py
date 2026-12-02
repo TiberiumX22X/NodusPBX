@@ -10,7 +10,7 @@ import time
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, select, update
 
@@ -21,6 +21,7 @@ from nodus.deps import Ctx
 from nodus.models import Extension, MohTrack, Setting, SoundFile
 from nodus.paging_service import AUTO_ANSWER
 from nodus.routers.callflow import _audit, edit
+from nodus.settings_store import get_setting
 
 router = APIRouter(prefix="/api", tags=["media"])
 
@@ -157,7 +158,7 @@ def pack_audio(name: str, ctx: Ctx = Depends(edit)) -> FileResponse:
     f = sp.resolve(ctx.db, name)[1]
     if f is None:
         raise HTTPException(404, "Нет такого звука в языковом пакете")
-    return FileResponse(f, media_type="audio/wav")
+    return Response(preview_wav(f), media_type="audio/wav")
 
 
 _last_test: dict[int, float] = {}
@@ -283,3 +284,150 @@ def set_language(body: LanguageIn, ctx: Ctx = Depends(edit)) -> dict[str, Any]:
     _audit(ctx, "sound_language_changed", "sound_pack", None, {"old": old, "new": lang})
     ctx.db.commit()
     return {**sp.status(ctx.db), "ffmpeg": shutil.which("ffmpeg") is not None}
+
+
+# Единая библиотека: запросы не выполняют звонков и не запускают root-помощник.
+def preview_wav(path, limit_seconds=120):
+    import subprocess
+
+    if path.suffix.lower() == ".wav":
+        if path.stat().st_size > 10 * 1024 * 1024:
+            raise HTTPException(422, "Файл слишком велик для прослушивания и копирования (10 МБ)")
+        return path.read_bytes()
+    tool = shutil.which("ffmpeg")
+    if not tool:
+        raise HTTPException(
+            422, "Для прослушивания этого формата установите ffmpeg; используйте WAV"
+        )
+    raw = {
+        ".ulaw": ["-f", "mulaw", "-ar", "8000", "-ac", "1"],
+        ".alaw": ["-f", "alaw", "-ar", "8000", "-ac", "1"],
+        ".sln": ["-f", "s16le", "-ar", "8000", "-ac", "1"],
+        ".sln16": ["-f", "s16le", "-ar", "16000", "-ac", "1"],
+    }.get(path.suffix.lower(), [])
+    try:
+        result = subprocess.run(  # noqa: S603 - resolved local file, no shell
+            [
+                tool,
+                "-nostdin",
+                "-protocol_whitelist",
+                "file,pipe",
+                "-v",
+                "error",
+                *raw,
+                "-i",
+                str(path),
+                "-t",
+                str(limit_seconds),
+                "-ar",
+                "8000",
+                "-ac",
+                "1",
+                "-f",
+                "wav",
+                "pipe:1",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=20,
+            check=True,
+        )  # noqa: S603
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise HTTPException(422, "Не удалось преобразовать звук в WAV") from exc
+    import io
+    import wave
+
+    # У WAV из pipe неизвестная длина: пересобираем корректный заголовок.
+    with wave.open(io.BytesIO(result.stdout)) as original:
+        params = original.getparams()
+        frames = original.readframes(8000 * limit_seconds)
+    output = io.BytesIO()
+    with wave.open(output, "wb") as converted:
+        converted.setparams(params._replace(nframes=0))
+        converted.writeframes(frames)
+    return output.getvalue()
+
+
+@router.get("/sound-library")
+def sound_library(ctx: Ctx = Depends(edit)):
+    from nodus import sound_library as lib
+
+    assigned = lib.choices(ctx.db)
+    for key in ms.MESSAGES:
+        if key not in assigned:
+            own, pack = ms.messages(ctx.db)[key], ms.message_packs(ctx.db)[key]
+            assigned[key] = f"own:{own}" if own else "pack:" + pack if pack else ""
+    items = lib.catalog(ctx.db)
+    have = {item["value"] for item in items}
+    return {
+        "events": lib.events(),
+        "periodic_seconds": get_setting(ctx.db, "sounds.periodic_seconds"),
+        "items": items,
+        "assignments": assigned,
+        "missing": [
+            {"key": k, "value": v}
+            for k, v in assigned.items()
+            if v and v != "silent" and v not in have
+        ],
+    }
+
+
+class LibraryIn(BaseModel):
+    periodic_seconds: int | None = Field(default=None, ge=15, le=600)
+    assignments: dict[str, str] = Field(max_length=100)
+
+
+@router.put("/sound-library")
+def save_library(body: LibraryIn, ctx: Ctx = Depends(edit)):
+    from nodus import sound_library as lib
+
+    allowed = {e["key"]: e for e in lib.events()}
+    for key, value in body.assignments.items():
+        if key not in allowed:
+            raise HTTPException(422, "Неизвестное событие")
+        if value == "silent":
+            if not allowed[key]["optional"]:
+                raise HTTPException(422, "Для этого события отключение не предусмотрено")
+        elif value.startswith("pack:"):
+            if not sp.resolve(ctx.db, value[5:])[1]:
+                raise HTTPException(422, "Файл отсутствует в пакете: " + value[5:])
+        elif value.startswith("own:") and value[4:].isdigit():
+            if not ms.sound_base(ctx.db, int(value[4:])):
+                raise HTTPException(422, "Собственная запись отсутствует")
+        elif value:
+            raise HTTPException(422, "Недопустимое назначение звука")
+    if body.periodic_seconds is not None:
+        interval = ctx.db.scalar(select(Setting).where(Setting.key == "sounds.periodic_seconds"))
+        interval.value = body.periodic_seconds
+        interval.updated_by = ctx.user.id
+    row = ctx.db.scalar(select(Setting).where(Setting.key == "sounds.assignments"))
+    old = dict(row.value or {})
+    row.value = {**old, **body.assignments}
+    row.updated_by = ctx.user.id
+    # Сброс старых трёх полей необходим, чтобы «По умолчанию» не вернул старое назначение.
+    for key in ms.MESSAGES:
+        if key in body.assignments:
+            for setting_key, value in [(ms.MESSAGES[key], 0), (ms.PACK_MESSAGES[key], "")]:
+                legacy = ctx.db.scalar(select(Setting).where(Setting.key == setting_key))
+                legacy.value = value
+    _audit(ctx, "sound_assignments_changed", "sounds", None, {"old": old, "new": row.value})
+    ctx.db.commit()
+    return sound_library(ctx)
+
+
+@router.post("/sound-library/import", status_code=201)
+async def import_library_sound(name: str, ctx: Ctx = Depends(edit)):
+    from starlette.requests import Request as LocalRequest
+
+    from nodus.routers.queues import upload_sound
+
+    source = sp.resolve(ctx.db, name)[1]
+    if source is None:
+        raise HTTPException(404, "Файл отсутствует в пакете")
+    data = preview_wav(source, 601)
+
+    async def receive():
+        return {"type": "http.request", "body": data, "more_body": False}
+
+    request = LocalRequest({"type": "http", "method": "POST", "headers": []}, receive)
+    return await upload_sound("Пакет: " + name, request, ctx)

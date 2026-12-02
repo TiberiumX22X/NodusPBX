@@ -141,3 +141,4 @@ class ConferenceGroupMember(IdMixin, Base):
     extension_id: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("extensions.id", ondelete="CASCADE")
     )
+    start_muted: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")

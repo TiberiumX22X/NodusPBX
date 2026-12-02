@@ -31,6 +31,7 @@ ACTIONS = (
     "ha-create", "ha-join", "ha-start", "ha-switchover", "ha-follow", "ha-rejoin",
     "archive-mount", "archive-unmount", "tls-apply", "service-restart", "reboot",
     "os-network", "os-system", "os-confirm", "os-revert",
+    "vip-save", "vip-activate", "vip-deactivate", "vip-confirm", "vip-revert",
     "fw-apply", "fw-confirm", "fw-revert", "fw-disable", "cores-on", "cores-off",
     "ast-build", "ast-drop", "ast-switch", "ast-confirm", "ast-revert",
     "ast-prepare", "peer-ast",

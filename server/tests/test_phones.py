@@ -2,7 +2,8 @@ import pytest
 import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
-from nodus.main import app
+from nodus.main import app as portal_app
+from nodus.provision_app import app
 from tests.helpers import PASSWORD, login, login_admin, make_user
 
 TEMPLATE = (
@@ -115,6 +116,70 @@ def test_device_rules(admin):
     assert again.status_code == 201  # удалённый MAC можно завести заново
 
 
+def test_correct_mac_preserves_assignment_keys_and_moves_provisioning(admin, phone_net):
+    from sqlalchemy.orm import Session
+
+    from nodus.models import AuditLog
+
+    set_setting(admin, "provisioning.sip_server", "pbx.local")
+    m, e = mk_model(admin), mk_ext(admin)
+    profile = admin.post("/api/phone-workspace/profiles", json={"name": "Офис"}).json()
+    original = "001565aa0001"
+    d = admin.post(
+        "/api/devices",
+        json={
+            "mac": original,
+            "model_id": m["id"],
+            "extension_id": e["id"],
+            "note": "Сохранить",
+            "keys": [{"position": 1, "number": "1002", "label": "Коллега", "mode": "blf"}],
+            "params": {"brightness": 45},
+            "profile_id": profile["id"],
+        },
+    ).json()
+    assert phone_net.get(f"/prov/{original}.cfg").status_code == 200
+    body = {**d, "mac": "00-15-65-AA-00-09", "expected_mac": original}
+    r = admin.put(f"/api/devices/{d['id']}", json=body)
+    assert r.status_code == 200, r.text
+    changed = r.json()
+    assert changed["id"] == d["id"] and changed["mac"] == "00:15:65:AA:00:09"
+    assert changed["extension_id"] == e["id"] and changed["keys"] == d["keys"]
+    assert changed["note"] == "Сохранить" and changed["params"] == {"brightness": 45}
+    assert changed["profile_id"] == profile["id"]
+    assert changed["last_ip"] is None and changed["last_fetch_at"] is None
+    assert phone_net.get(f"/prov/{original}.cfg").status_code == 404
+    assert phone_net.get("/prov/001565aa0009.cfg").status_code == 200
+    # A stale editor cannot change the MAC back or overwrite the corrected record.
+    assert (
+        admin.put(f"/api/devices/{d['id']}", json={**d, "expected_mac": original}).status_code
+        == 409
+    )
+    with Session(admin.engine) as db:
+        audit = db.scalar(
+            sa.select(AuditLog)
+            .where(AuditLog.action == "device_changed")
+            .order_by(AuditLog.id.desc())
+        )
+        assert audit.details["old_mac"] == original
+        assert audit.details["mac"] == "001565aa0009"
+
+
+def test_correct_mac_rejects_duplicates_invalid_input_and_preserves_original(admin):
+    m = mk_model(admin)
+    a = admin.post("/api/devices", json={"mac": "001565aa0001", "model_id": m["id"]}).json()
+    admin.post("/api/devices", json={"mac": "001565aa0002", "model_id": m["id"]})
+    url = f"/api/devices/{a['id']}"
+    assert (
+        admin.put(url, json={**a, "mac": "001565aa0002", "expected_mac": a["mac"]}).status_code
+        == 409
+    )
+    assert admin.put(url, json={**a, "mac": "invalid", "expected_mac": a["mac"]}).status_code == 422
+    assert admin.put(url, json={**a, "mac": "001565aa0003"}).status_code == 422
+    assert (
+        next(d for d in admin.get("/api/devices").json() if d["id"] == a["id"])["mac"] == a["mac"]
+    )
+
+
 def test_config_needs_server_and_is_audited(admin):
     m = mk_model(admin)
     e = mk_ext(admin)
@@ -146,6 +211,9 @@ def test_config_needs_server_and_is_audited(admin):
 
 
 def test_provisioning_fetch(admin, phone_net):
+    assert admin.get("/prov/cfg_001565AA0001.txt").status_code == 404
+    assert phone_net.get("/api/settings").status_code == 404
+    assert phone_net.get("/openapi.json").status_code == 404
     set_setting(admin, "provisioning.sip_server", "pbx.local")
     m = mk_model(admin, file_name_pattern="cfg_{MAC}.txt")
     e = mk_ext(admin)
@@ -337,7 +405,7 @@ def test_keys_parse_reports_bad_rows_without_writing(admin):
 def test_keys_need_devices_permission(admin, client):
     d = _keys_device(admin, "001565bb0004")
     make_user(client.engine, "viewer1", role="auditor")
-    c = TestClient(app, client=("10.0.0.9", 1))
+    c = TestClient(portal_app, client=("10.0.0.9", 1))
     login(c, "viewer1")
     assert c.get(f"/api/devices/{d['id']}/keys.csv").status_code in (401, 403)
     assert c.put(f"/api/devices/{d['id']}/keys", json={"keys": []}).status_code in (401, 403)
@@ -419,3 +487,222 @@ def test_key_label_cannot_inject_config_lines(admin, phone_net):
     assert out == "a=x  y=1\nb=p q"
     xml = pv.render("a={{ v }}", "text/xml", {"v": "x\ny"})
     assert xml == "a=x\ny"
+
+
+def test_fanvil_three_pages_roundtrip_and_clear(admin, monkeypatch):
+    ex = next(
+        e
+        for e in admin.get("/api/phone-models/examples").json()
+        if e["name"].startswith("Fanvil J6")
+    )
+    m = admin.post("/api/phone-models", json=ex)
+    assert m.status_code == 201, m.text
+    m = m.json()
+    e = mk_ext(admin)
+    set_setting(admin, "provisioning.sip_server", "pbx.local")
+    set_setting(admin, "provisioning.base_url", "http://10.0.0.5:8000")
+    d = admin.post(
+        "/api/devices", json={"mac": "001565bb0099", "model_id": m["id"], "extension_id": e["id"]}
+    ).json()
+    url = f"/api/devices/{d['id']}/keys"
+    keys = [{"position": p, "number": "7000", "label": f"PAGE-{p}"} for p in (19, 39, 78)]
+    r = admin.put(url, json={"modules": 1, "keys": keys})
+    assert r.status_code == 200, r.text
+    assert r.json()["key_layout"]["module_pages"] == 3
+    text = admin.get(f"/api/devices/{d['id']}/config").json()["text"]
+    assert "--SIP Line List--  :" in text
+    assert "Flash Protocol :4" in text and "http://10.0.0.5:8000/prov" in text
+    for bank, i, pos in ((1, 1, 19), (2, 1, 39), (3, 20, 78)):
+        section = text.split(f"--Extern Console{bank}--:")[1].split("--Extern Console")[0]
+        assert f"exKey{i} Value :7000@1/bc**7000" in section
+        assert f"exKey{i} Title :PAGE-{pos}" in section
+    assert (
+        admin.put(
+            url, json={"modules": 1, "keys": [{"position": 79, "number": "7000"}]}
+        ).status_code
+        == 422
+    )
+    assert admin.put(url, json={"modules": 2, "keys": []}).status_code == 422
+    csv = admin.get(f"/api/devices/{d['id']}/keys.csv").text
+    parsed = admin.post(url + "/parse", json={"csv": csv}).json()
+    assert parsed["modules_needed"] == 1 and not parsed["errors"]
+    assert [k["position"] for k in parsed["keys"]] == [19, 39, 78]
+    assert admin.put(url, json={"modules": 0, "keys": []}).status_code == 200
+    text = admin.get(f"/api/devices/{d['id']}/config").json()["text"]
+    assert "7000@" not in text and "exKey20 Type :0" in text and "--Extern Console3--:" in text
+    result = admin.post("/api/devices/command", json={"ids": [d["id"]], "command": "sync"}).json()
+    assert not result["results"][0]["ok"] and "Fanvil" in result["results"][0]["error"]
+    from nodus.routers import phones
+
+    called = []
+
+    def sync(numbers):
+        called.extend(numbers)
+        return [(n, None) for n in numbers]
+
+    monkeypatch.setattr(phones, "_ami_check_sync", sync)
+    confirmed = admin.post(
+        "/api/devices/command", json={"ids": [d["id"]], "command": "sync", "confirm": True}
+    ).json()
+    assert confirmed["results"][0]["ok"] and called == [e["number"]]
+    monkeypatch.setattr(phones.rs, "busy_numbers", lambda db: {e["number"]})
+    busy = admin.post(
+        "/api/devices/command", json={"ids": [d["id"]], "command": "sync", "confirm": True}
+    ).json()
+    assert not busy["results"][0]["ok"] and "разговор" in busy["results"][0]["error"]
+    assert called == [e["number"]]
+
+    # Department keys reach expansion pages; personal assignments take precedence.
+    from sqlalchemy.orm import Session
+
+    from nodus.models import Device
+
+    t = admin.post(
+        "/api/key-templates",
+        json={"name": "Fanvil department", "items": [{"position": 78, "number": "7001"}]},
+    ).json()
+    with Session(admin.engine) as db:
+        dev = db.get(Device, d["id"])
+        dev.modules = 1
+        dev.key_template_id = t["id"]
+        db.commit()
+    text = admin.get(f"/api/devices/{d['id']}/config").json()["text"]
+    assert "exKey20 Value :7001@1/bc**7001" in text
+    assert (
+        admin.put(
+            url, json={"modules": 1, "keys": [{"position": 78, "number": "7002"}]}
+        ).status_code
+        == 200
+    )
+    text = admin.get(f"/api/devices/{d['id']}/config").json()["text"]
+    assert "exKey20 Value :7002@1/bc**7002" in text and "7001@" not in text
+    from nodus import reboot_service
+
+    with Session(admin.engine) as db:
+        jobs, skipped = reboot_service.collect(db, [d["id"]], True)
+    assert not jobs and skipped[0]["reason"] == "unsupported_vendor"
+    from tests.test_config_export import do_import, export
+
+    assert do_import(admin, export(admin), confirm=True).status_code == 200
+    restored = next(
+        m for m in admin.get("/api/phone-models").json() if m["name"].startswith("Fanvil J6")
+    )
+    assert restored["key_layout"]["module_pages"] == 3
+
+
+def test_key_layout_validation(admin):
+    for layout in (
+        {"module_pages": 0},
+        {"max_modules": 5},
+        {"module_page_size": 0},
+        {"unknown": 1},
+    ):
+        assert (
+            admin.post(
+                "/api/phone-models", json={"name": "Bad layout", "key_layout": layout}
+            ).status_code
+            == 422
+        )
+
+
+def test_model_delete_preserves_removed_devices_and_allows_name_reuse(admin):
+    from sqlalchemy.orm import Session
+
+    from nodus.models import Device, PhoneModel
+
+    m = mk_model(admin)
+    d = admin.post("/api/devices", json={"mac": "001565cc0099", "model_id": m["id"]}).json()
+    url = f"/api/phone-models/{m['id']}"
+    assert admin.delete(url).status_code == 409
+    assert admin.delete(f"/api/devices/{d['id']}").status_code == 200
+    assert admin.delete(url).status_code == 200
+    assert all(x["id"] != m["id"] for x in admin.get("/api/phone-models").json())
+    assert admin.put(url, json=m).status_code == 404
+    assert (
+        admin.post("/api/devices", json={"mac": "001565cc0098", "model_id": m["id"]}).status_code
+        == 422
+    )
+    with Session(admin.engine) as db:
+        assert db.get(Device, d["id"]).model_id == m["id"]
+        assert db.get(PhoneModel, m["id"]).is_deleted
+    assert mk_model(admin)["id"] != m["id"]
+
+
+def test_fanvil_params_inherit_and_migration_preserves_custom(admin, monkeypatch):
+    import importlib.util
+    from pathlib import Path
+
+    from sqlalchemy.orm import Session
+
+    from nodus.models import PhoneModel
+    from nodus.provisioning_fanvil import FANVIL_J6_EXAMPLE as ex
+
+    m = admin.post("/api/phone-models", json=ex).json()
+    e = mk_ext(admin)
+    set_setting(admin, "provisioning.sip_server", "pbx.local")
+    profile = admin.post(
+        "/api/phone-workspace/profiles",
+        json={
+            "name": "Fanvil profile",
+            "params": {
+                "brightness": 50,
+                "language": "en",
+                "screensaver": True,
+                "auto_answer": True,
+                "date_format": 5,
+                "time_format": 0,
+            },
+        },
+    ).json()
+    d = admin.post(
+        "/api/devices",
+        json={
+            "mac": "001565bb0088",
+            "model_id": m["id"],
+            "extension_id": e["id"],
+            "profile_id": profile["id"],
+        },
+    ).json()
+    text = admin.get(f"/api/devices/{d['id']}/config").json()["text"]
+    for line in (
+        "LCD Luminance Level:8",
+        "Default Language :en",
+        "Timeout To Screensaver :7200",
+        "SIP1 Auto Answer :1",
+        "Date Display Style :9",
+        "Time Display Style :1",
+    ):
+        assert line in text
+    assert (
+        admin.put(
+            f"/api/devices/{d['id']}",
+            json={**d, "params": {"brightness": 0, "screensaver": False, "auto_answer": False}},
+        ).status_code
+        == 200
+    )
+    text = admin.get(f"/api/devices/{d['id']}/config").json()["text"]
+    assert (
+        "LCD Luminance Level:1" in text
+        and "Timeout To Screensaver :0" in text
+        and "SIP1 Auto Answer :0" in text
+    )
+    path = Path(__file__).resolve().parents[2] / "migrations/versions/0077_fanvil_params.py"
+    spec = importlib.util.spec_from_file_location("fanvil_params_migration", path)
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    custom = mk_model(
+        admin, name="Custom Fanvil", vendor="Fanvil", template_body="custom={{ number }}"
+    )
+    with Session(admin.engine) as db:
+        stock = db.get(PhoneModel, m["id"])
+        before = dict(stock.params)
+        for old in migration.KNOWN_BODIES:
+            stock.template_body = old
+            db.flush()
+            monkeypatch.setattr(migration.op, "get_bind", lambda: db.connection())
+            migration.upgrade()
+            db.expire(stock)
+            assert stock.template_body == ex["template_body"]
+            assert stock.params == before
+        assert db.get(PhoneModel, custom["id"]).template_body == "custom={{ number }}"
+        db.rollback()

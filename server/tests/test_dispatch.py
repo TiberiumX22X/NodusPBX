@@ -32,7 +32,8 @@ class FakeAmi:
 
 
 @pytest.fixture()
-def admin(client, fake_clock):
+def admin(client, fake_clock, monkeypatch):
+    monkeypatch.setattr("nodus.dispatch_live.snapshot", lambda _: None)
     _, secret = make_user(client.engine, "boss", role="administrator", totp=True)
     login_admin(client, fake_clock, "boss", secret)
     client.post("/api/ranges", json={"range_start": "1000", "range_end": "1999"})
@@ -136,13 +137,18 @@ def test_transfer(admin, fake):
     assert n == 1
 
 
-def test_pickup(admin, fake):
+def test_pickup(admin, fake, monkeypatch):
+    monkeypatch.setattr("nodus.dispatch_live.snapshot", lambda _: [])
     for n in ("1001", "1002"):
         mk_ext(admin, n)
     body = {"ext": "1001", "target": "1002"}
     assert admin.post("/api/dispatch/pickup", json=body).status_code == 409  # ничего не звонит
     register(admin, "1001", "1002")
     call(admin, "1003", "1002")
+    monkeypatch.setattr("nodus.dispatch_live.snapshot", lambda _: [
+        {"Channel": "PJSIP/1002-0000002b", "ChannelStateDesc": "Ringing",
+         "ConnectedLineNum": "1003", "BridgeId": ""},
+    ])
     r = admin.post("/api/dispatch/pickup", json=body)
     assert r.status_code == 200, r.text
     c = fake.calls[-1]

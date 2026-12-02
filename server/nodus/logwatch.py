@@ -65,6 +65,7 @@ def _burst(db: Session, now: Any) -> None:
             db, "auth", "login_burst",
             f"Много неудачных входов в портал: {total} за 5 минут ({top})",
             level="warning", details={"count": total, "top": [[ip, n] for ip, n in ips[:5]]},
+            recovery_managed=True,
         )  # fmt: skip
         return
     recent = db.scalar(select(func.count()).select_from(AuditLog).where(
@@ -196,6 +197,7 @@ def check_logs(db: Session) -> None:
             db, "system", "logs_big",
             f"Журналы станции занимают {mb} МБ (порог {limit} МБ): проверьте ротацию",
             level="warning", details={"mb": mb, "limit": limit},
+            recovery_managed=True,
         )  # fmt: skip
     else:
         events_service.resolve(db, "logs_big")

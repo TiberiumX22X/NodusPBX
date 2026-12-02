@@ -13,7 +13,7 @@ from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from nodus import cdr_service as cdrs
@@ -23,8 +23,10 @@ from nodus.models import (
     Cdr,
     ConferenceGroup,
     ConferenceGroupMember,
+    ConferenceLeg,
     ConferenceModerator,
     ConferenceRoom,
+    ConferenceRun,
     Extension,
     PsContact,
 )
@@ -227,15 +229,20 @@ def control(room: ConferenceRoom, action: str, channel: str | None) -> int:
 
 def group_members(db: Session, group_id: int) -> list[dict[str, Any]]:
     rows = db.execute(
-        select(Extension.id, Extension.number, Extension.name)
+        select(Extension.id, Extension.number, Extension.name, ConferenceGroupMember.start_muted)
         .join(ConferenceGroupMember, ConferenceGroupMember.extension_id == Extension.id)
         .where(ConferenceGroupMember.group_id == group_id, Extension.is_deleted.is_(False))
         .order_by(Extension.number)
     )
-    return [{"id": i, "number": n, "name": nm} for i, n, nm in rows]
+    return [{"id": i, "number": n, "name": nm, "start_muted": muted} for i, n, nm, muted in rows]
 
 
-def set_group_members(db: Session, group_id: int, ext_ids: list[int]) -> None:
+def set_group_members(
+    db: Session,
+    group_id: int,
+    ext_ids: list[int],
+    muted_ids: list[int] | None = None,
+) -> None:
     ids = set(ext_ids)
     found = set(
         db.scalars(
@@ -253,59 +260,143 @@ def set_group_members(db: Session, group_id: int, ext_ids: list[int]) -> None:
     for ext_id, m in have.items():
         if ext_id not in found:
             db.delete(m)
-    db.add_all(ConferenceGroupMember(group_id=group_id, extension_id=i) for i in found - set(have))
+    muted = (
+        set(muted_ids)
+        if muted_ids is not None
+        else {i for i, row in have.items() if i in found and row.start_muted}
+    )
+    if not muted <= found:
+        raise ConfError("Выключенный микрофон можно задать только участникам группы", 422)
+    for ext_id, row in have.items():
+        if ext_id in found:
+            row.start_muted = ext_id in muted
+    db.add_all(
+        ConferenceGroupMember(group_id=group_id, extension_id=i, start_muted=i in muted)
+        for i in found - set(have)
+    )
     db.flush()
 
 
 async def _invite(
     factory: Callable[[], Ami], room: dict[str, Any], calls: list[dict[str, Any]]
-) -> int:
+) -> list[int]:
     ami = factory()
     await ami.connect()
-    sent = 0
+    sent = []
     try:
         for c in calls:
             variables = [
                 f"NODUS_ROOM={room['number']}", f"NODUS_MAX={room['max']}",
                 f"NODUS_PROFILE={c['profile']}", f"NODUS_CDR={c['cdr']}", f"NODUS_REC={c['rec']}",
+                f"NODUS_START_MUTED={int(c.get('start_muted', False))}",
             ]  # fmt: skip
             ok = await ami.originate_queued(
                 Channel=f"PJSIP/{c['number']}", Context="nodus-run", Exten="confgo", Priority=1,
                 CallerID=f'"Конференция {room["name"]}" <{room["number"]}>', Timeout=20000,
-                Variable=variables,
+                Variable=variables, ChannelId=f"nodus-conf-{c['cdr']}",
             )  # fmt: skip
-            sent += 1 if ok else 0
+            if ok:
+                sent.append(c["cdr"])
         return sent
     finally:
         await ami.close()
 
 
-def _invite_members(
-    db: Session, room: ConferenceRoom, members: list[dict[str, Any]]
+def invite_members(
+    db: Session,
+    room: ConferenceRoom,
+    members: list[dict[str, Any]],
+    title: str = "Приглашение участников",
+    source: str = "manual",
+    run_id: int | None = None,
 ) -> dict[str, int]:
+    from nodus.conference_planner import room_guard
+
+    with room_guard(db, room.id):
+        return _invite_members(db, room, members, title, source, run_id)
+
+
+def _invite_members(
+    db: Session,
+    room: ConferenceRoom,
+    members: list[dict[str, Any]],
+    title: str,
+    source: str,
+    run_id: int | None,
+) -> dict[str, int]:
+    from nodus.conference_planner import new_run
+
     if not room.enabled:
         raise ConfError("Комната выключена", 409)
     inside = {p["number"] for p in live(room)}
     active = bool(inside)
-    todo = [m for m in members if m["number"] not in inside]
+    # Резервирование в CDR до Originate защищает от дублей разных браузеров/процессов.
+    pending = set(
+        db.scalars(
+            select(Cdr.callee)
+            .join(ConferenceLeg, ConferenceLeg.cdr_id == Cdr.id)
+            .join(ConferenceRun, ConferenceRun.id == ConferenceLeg.run_id)
+            .where(
+                ConferenceRun.room_id == room.id,
+                ConferenceRun.source != "phone",
+                Cdr.ended_at.is_(None),
+                Cdr.started_at > clock.utcnow() - timedelta(seconds=RING_SECONDS + 10),
+            )
+        )
+    )
+    unique = {m["number"]: m for m in members}
+    todo = [m for n, m in unique.items() if n not in inside | pending]
+    if not todo:
+        if run_id and (existing := db.get(ConferenceRun, run_id)):
+            existing.state, existing.note = "sent", "Все участники уже подключены или вызваны"
+            db.commit()
+        return {"called": 0, "already_in": len(unique), "failed": 0}
+    if len(inside | pending | set(unique)) > room.max_participants:
+        raise ConfError("Недостаточно мест: уменьшите список приглашённых или увеличьте лимит", 409)
+    run = db.get(ConferenceRun, run_id) if run_id else new_run(db, room, title, source)
+    if run is None:
+        raise ConfError("Запуск не найден", 404)
     calls = []
     for m in todo:
         cdr = cdrs.start_call(
             db, uniqueid=None, direction="internal", caller=room.number, callee=m["number"]
         )
+        cdr.uniqueid = f"nodus-conf-{cdr.id}"
+        start_muted = bool(m.get("start_muted", False))
+        db.add(ConferenceLeg(cdr_id=cdr.id, run_id=run.id, start_muted=start_muted))
         rec = ""
         if room.record and not active:  # запись ведёт тот, кто вошёл первым
             rec = cdrs.recording_path(db, cdr)
             active = bool(rec)
         calls.append({
             "number": m["number"], "cdr": cdr.id, "rec": rec,
+            "start_muted": start_muted,
             "profile": MODERATOR_PROFILE if is_moderator(db, room.id, m["number"])
             else DEFAULT_PROFILE,
         })  # fmt: skip
     db.commit()
     info = {"number": room.number, "name": room.name, "max": room.max_participants}
-    sent = _run(_invite(ami_factory, info, calls)) if calls else 0
-    return {"called": sent, "already_in": len(members) - len(todo), "failed": len(todo) - sent}
+    try:
+        sent = _run(_invite(ami_factory, info, calls)) if calls else []
+    except ConfError as exc:
+        run.state, run.note = "failed", f"Результат отправки не подтверждён: {exc}"
+        db.commit()
+        raise
+    for c in calls:
+        if c["cdr"] not in sent:
+            row = db.get(Cdr, c["cdr"])
+            row.ended_at, row.disposition = clock.utcnow(), "failed"
+    run.state = "sent"
+    run.note = (
+        f"Отправлено: {len(sent)}; уже подключены или вызваны: {len(unique) - len(todo)}; "
+        f"ошибок: {len(todo) - len(sent)}"
+    )
+    db.commit()
+    return {
+        "called": len(sent),
+        "already_in": len(unique) - len(todo),
+        "failed": len(todo) - len(sent),
+    }
 
 
 def invite_group(db: Session, room: ConferenceRoom, group_id: int) -> dict[str, int]:
@@ -313,17 +404,46 @@ def invite_group(db: Session, room: ConferenceRoom, group_id: int) -> dict[str, 
     members = group_members(db, group_id)
     if not members:
         raise ConfError("В группе нет участников", 409)
-    return _invite_members(db, room, members)
+    group = db.get(ConferenceGroup, group_id)
+    return invite_members(db, room, members, group.name if group else "Вызов группы", "group")
 
 
-def invite_one(db: Session, room: ConferenceRoom, number: str) -> dict[str, int]:
+def invite_one(
+    db: Session,
+    room: ConferenceRoom,
+    number: str,
+    start_muted: bool | None = None,
+) -> dict[str, int]:
     """Перезвонить одному добавочному (например, тому, кто не взял трубку)."""
     ext = db.scalar(
         select(Extension).where(Extension.number == number, Extension.is_deleted.is_(False))
     )
     if ext is None:
         raise ConfError("Добавочный не найден", 404)
-    return _invite_members(db, room, [{"id": ext.id, "number": ext.number, "name": ext.name}])
+    if ext.status != "active":
+        raise ConfError("Добавочный выключен", 409)
+    if start_muted is None:
+        start_muted = previous_modes(db, room).get(number, False)
+    return invite_members(
+        db,
+        room,
+        [{"id": ext.id, "number": ext.number, "name": ext.name, "start_muted": start_muted}],
+    )
+
+
+def previous_modes(db: Session, room: ConferenceRoom) -> dict[str, bool]:
+    rows = db.execute(
+        select(Cdr.callee, ConferenceLeg.start_muted)
+        .join(ConferenceLeg, ConferenceLeg.cdr_id == Cdr.id)
+        .join(ConferenceRun, ConferenceRun.id == ConferenceLeg.run_id)
+        .where(
+            ConferenceRun.room_id == room.id,
+            ConferenceRun.source != "phone",
+            Cdr.started_at > clock.utcnow() - timedelta(minutes=30),
+        )
+        .order_by(Cdr.id)
+    )
+    return {number: muted for number, muted in rows}
 
 
 ABSENT_MINUTES = 30  # кого приглашали за это время и нет в комнате, показываем с «Перезвонить»
@@ -385,3 +505,57 @@ def absent(db: Session, room: ConferenceRoom, inside: set[str]) -> list[dict[str
 
 def group_names(db: Session) -> list[ConferenceGroup]:
     return list(db.scalars(select(ConferenceGroup).order_by(ConferenceGroup.name)))
+
+
+async def _stop_pending(factory: Callable[[], Ami], ids: set[str], inside: set[str]) -> int:
+    ami = factory()
+    await ami.connect()
+    done = 0
+    try:
+        for ch in await ami.action_list("CoreShowChannels"):
+            channel = ch.get("Channel", "")
+            if ch.get("Uniqueid") in ids and channel not in inside:
+                res = await ami.action("Hangup", Channel=channel)
+                if res.get("Response") != "Success":
+                    raise ConfError("Не удалось отменить приглашение. Обновите состояние", 502)
+                done += 1
+        return done
+    finally:
+        await ami.close()
+
+
+def stop_pending(db: Session, room: ConferenceRoom, people: list[dict[str, Any]]) -> int:
+    rows = list(
+        db.scalars(
+            select(Cdr)
+            .join(ConferenceLeg, ConferenceLeg.cdr_id == Cdr.id)
+            .join(ConferenceRun, ConferenceRun.id == ConferenceLeg.run_id)
+            .where(
+                ConferenceRun.room_id == room.id,
+                ConferenceRun.source != "phone",
+                Cdr.answered_at.is_(None),
+                Cdr.billsec == 0,
+                Cdr.disposition != "rejected",
+                or_(
+                    Cdr.ended_at.is_(None),
+                    Cdr.started_at > clock.utcnow() - timedelta(seconds=RING_SECONDS + 10),
+                ),
+            )
+        )
+    )
+    inside_numbers = {p["number"] for p in people}
+    rows = [c for c in rows if c.callee not in inside_numbers]
+    # Сначала постоянная метка: поздно ответивший не войдёт через confgo.
+    for c in rows:
+        c.ended_at, c.disposition, c.reason = (
+            clock.utcnow(),
+            "rejected",
+            "Приглашение отменено оператором",
+        )
+    db.commit()
+    _run(
+        _stop_pending(
+            ami_factory, {c.uniqueid for c in rows if c.uniqueid}, {p["channel"] for p in people}
+        )
+    )
+    return len(rows)

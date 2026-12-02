@@ -41,21 +41,23 @@ BACKUPS="$PREFIX/backups"
 [ -f "$ENV_FILE" ] && [ -d "$PREFIX/app" ] || die "NodusPBX не установлена (нет $ENV_FILE или $PREFIX/app): сначала install.sh"
 load_env "$ENV_FILE"
 PG_URL=${NODUS_MIGRATE_URL/+psycopg/}
-# Wildcard — адрес прослушивания, а не назначения HTTP-запроса. Через прокси запрос к
-# 0.0.0.0 мог уйти наружу: исправное обновление ошибочно считалось сломанным и откатывалось.
-HEALTH_HOST=$NODUS_HOST
-case "$HEALTH_HOST" in
-  0.0.0.0) HEALTH_HOST=127.0.0.1 ;;
-  ::) HEALTH_HOST='[::1]' ;;
-esac
-HEALTH_URL="http://${HEALTH_HOST}:${NODUS_PORT}/api/health"
 
-svc_stop() { if [ "$SYSTEMD" -eq 1 ]; then systemctl stop nodus.service; systemctl stop nodus-agi.service 2>/dev/null || true; else eval "${NODUS_STOP_CMD:-true}"; fi; }
-svc_start() { if [ "$SYSTEMD" -eq 1 ]; then systemctl start nodus.service; systemctl start nodus-agi.service 2>/dev/null || true; else eval "${NODUS_START_CMD:-true}"; fi; }
+svc_stop() { if [ "$SYSTEMD" -eq 1 ]; then systemctl stop nodus.service; systemctl stop nodus-provision.service 2>/dev/null || true; systemctl stop nodus-agi.service 2>/dev/null || true; else eval "${NODUS_STOP_CMD:-true}"; fi; }
+svc_start() {
+  if [ "$SYSTEMD" -eq 1 ]; then
+    systemctl start nodus.service || return 1
+    if [ -f "$PREFIX/app/deploy/nodus-provision.service" ]; then
+      systemctl start nodus-provision.service || return 1
+    fi
+    systemctl start nodus-agi.service 2>/dev/null || true
+  else
+    eval "${NODUS_START_CMD:-true}"
+  fi
+}
 wait_health() {
   local i
   for i in $(seq 1 "$HEALTH_WAIT"); do
-    curl -fsS -o /dev/null "$HEALTH_URL" 2>/dev/null && return 0
+    web_services_healthy "$ETC" "$PREFIX" 2>/dev/null && return 0
     sleep 1
   done
   return 1
@@ -78,6 +80,18 @@ restore_from() {  # $1 метка копии
   step 70 "Откат: установка пакетов Python"
   install_python "$PREFIX" "$PREFIX/app/deploy/wheels"
   "$PREFIX/venv/bin/python" -m nodus.dbsetup grants --url "$NODUS_MIGRATE_URL"
+  install_apply_helper "$PREFIX" "$ETC"
+  if [ -f "$b/web-firewall.json" ]; then
+    NODUS_FW_DIR="$ETC" "$PREFIX/venv/bin/python" - "$b/web-firewall.json" <<'PY'
+import json,sys
+from nodus import fw_apply as fw
+d=json.load(open(sys.argv[1]))
+fw._restore(d['live'])
+fw.keep_file().write_text(d['keep'])
+fw.keep_file().chmod(0o600)
+fw.write_state(**d['state'])
+PY
+  fi
   step 85 "Откат: запуск службы"
   svc_start
   if wait_health; then
@@ -118,9 +132,9 @@ if [ -f "$ETC/ha.conf" ] && [ "$(psql -At -d "$PG_URL" -c 'SELECT pg_is_in_recov
   # описания служб (nodus, помощник, откат версии) обновляются и здесь: после переключения
   # этот узел станет главным с теми же правами, что у основного пути обновления
   install_apply_helper "$PREFIX" "$ETC" || true
-  systemctl stop asterisk nodus-agi nodus 2>/dev/null || true  # на резервном службы не работают
+  systemctl stop asterisk nodus-agi nodus-provision nodus 2>/dev/null || true  # на резервном службы не работают
   # setup_asterisk включает автозапуск nodus-agi; на резервном его держит выключенным nodus-ha
-  systemctl disable asterisk nodus-agi nodus >/dev/null 2>&1 || true
+  systemctl disable asterisk nodus-agi nodus-provision nodus >/dev/null 2>&1 || true
   say "Готово. Миграции выполнит главный узел; после его обновления службы здесь запустит nodus-ha при переключении"
   exit 0
 fi
@@ -133,6 +147,7 @@ chmod 700 "$BACKUPS"
 step 10 "Остановка службы и копия базы $STAMP"
 svc_stop
 pg_dump -Fc -d "$PG_URL" -f "$B/db.dump"
+PREVIOUS_REV=$(psql -At -d "$PG_URL" -c 'SELECT version_num FROM alembic_version')
 chmod 600 "$B/db.dump"
 cp -a "$PREFIX/app" "$B/app"
 cp -a "$ENV_FILE" "$B/nodus.env"
@@ -162,14 +177,17 @@ prepare_backup_dir "$ENV_FILE" || true
 chown -R root:root "$PREFIX/app"
 
 step 80 "Запуск службы"
-svc_start
+if [ "$SYSTEMD" -eq 1 ] && [[ "$PREVIOUS_REV" < "0068" ]]; then
+  NODUS_ENV_FILE="$ENV_FILE" NODUS_FW_DIR="$ETC" "$PREFIX/venv/bin/python" -m nodus.cli web-fw-migrate "$B" || fail "не удалось перенести порты сетевой защиты"
+fi
+svc_start || fail "не удалось запустить службы портала и автонастройки"
 if asterisk_present; then
   step 88 "Настройка Asterisk и службы AGI"
   setup_asterisk "$PREFIX" "$ETC" || fail "не удалось обновить настройку Asterisk"
 fi
 # в паре службами управляет nodus-ha (через keepalived): автозапуск при загрузке должен быть выключен
 if [ -f "$ETC/ha.conf" ]; then
-  systemctl disable asterisk nodus-agi nodus >/dev/null 2>&1 || true
+  systemctl disable asterisk nodus-agi nodus-provision nodus >/dev/null 2>&1 || true
 fi
 step 94 "Ожидание ответа портала"
 wait_health || fail "служба не отвечает после обновления"

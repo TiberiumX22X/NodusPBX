@@ -104,6 +104,7 @@ if [ "$SYSTEMD" -eq 1 ]; then
   systemctl daemon-reload
   systemctl enable --now nodus.service
   install_apply_helper "$PREFIX" "$ETC"
+  systemctl start nodus-provision.service
   ensure_asterisk
   if asterisk_present; then
     say "Asterisk: конфигурация и служба AGI"

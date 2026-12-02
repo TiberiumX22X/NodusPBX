@@ -17,7 +17,13 @@ def admin(client, fake_clock, tmp_path, monkeypatch):
     _, secret = make_user(client.engine, "boss", role="administrator", totp=True)
     login_admin(client, fake_clock, "boss", secret)
     client.post("/api/ranges", json={"range_start": "1000", "range_end": "1999"})
-    client.put("/api/settings/ivr.sounds_dir", json={"value": str(tmp_path / "sounds")})
+    from sqlalchemy import select
+
+    from nodus.models import Setting
+    with Session(client.engine) as db:
+        row = db.scalar(select(Setting).where(Setting.key == "ivr.sounds_dir"))
+        row.value = str(tmp_path / "sounds")
+        db.commit()
     reloads = []
     monkeypatch.setattr(ms, "reload_moh", lambda: reloads.append(1) or True)
     client.reloads = reloads

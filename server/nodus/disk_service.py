@@ -104,6 +104,7 @@ def check(db: Session) -> list[dict[str, Any]]:
                 db, "disk", "disk_unavailable",
                 f"Нет доступа к разделу «{r['name']}» ({r['path']})",
                 level="warning", dedupe_key=key, node=node, details={"path": r["path"]},
+                recovery_managed=True,
             )  # fmt: skip
             continue
         events_service.resolve(db, "disk_unavailable", key)
@@ -114,6 +115,7 @@ def check(db: Session) -> list[dict[str, Any]]:
                 f"(свободно {r['free'] // 2**20} МБ)",
                 level=r["level"], dedupe_key=key, node=node,
                 details={"path": r["path"], "percent": r["percent"], "free_bytes": r["free"]},
+                recovery_managed=True,
             )  # fmt: skip
         else:
             events_service.resolve(db, "disk_full", key)
@@ -206,6 +208,7 @@ def autoclean(db: Session, *, force: bool = False, user_id: int | None = None) -
             f"Раздел записей занят на {after:.0f} %, а автоочистка больше ничего не может удалить "
             f"(остались записи моложе {keep} сут. или чужие). Освободите место вручную.",
             level="error", node=node, dedupe_key=key,
+            recovery_managed=True,
         )  # fmt: skip
     else:
         events_service.resolve(db, "autoclean_stuck", key)

@@ -45,6 +45,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("create-admin").add_argument("login")
     sub.add_parser("unlock").add_argument("login")
     sub.add_parser("reset-totp").add_argument("login")
+    sub.add_parser("password-recovery", help="одноразовый код восстановления на 15 минут").add_argument("login")
     agi = sub.add_parser("agi-server", help="служба AGI для Asterisk (слушает 127.0.0.1)")
     agi.add_argument("--port", type=int, default=None)
     bk = sub.add_parser("backup", help="сделать резервную копию сейчас; печатает путь к архиву")
@@ -64,6 +65,8 @@ def main(argv: list[str] | None = None) -> int:
         "tls-enable", help="включить или выключить HTTPS портала (служебная, из помощника)"
     )
     te.add_argument("state", choices=["on", "off"])
+    sub.add_parser("provision-sync", help="записать порт HTTP-автонастройки из базы")
+    sub.add_parser("web-fw-migrate", help="перенести подтверждённые правила портов").add_argument("backup")
     sub.add_parser("setup-code", help="ключ установки для мастера первоначальной настройки")
     sub.add_parser("allow-http", help="вход по http (cookie без Secure), только для стенда")
     args = p.parse_args(argv)
@@ -73,6 +76,19 @@ def main(argv: list[str] | None = None) -> int:
         run(args.port)
         return 0
     with DbSession(make_engine()) as db:
+        if args.cmd == "password-recovery":
+            from nodus import password_recovery as recovery
+
+            user = svc.find_user(db, args.login)
+            if user is None:
+                sys.exit("Нет такой учётной записи")
+            try:
+                result = recovery.issue(db, user.id)
+            except recovery.RecoveryError as e:
+                sys.exit(str(e))
+            db.commit()
+            print(f"Логин: {result['login']}\nКод: {result['code']}\nДействует до: {result['expires_at']}")
+            return 0
         if args.cmd == "create-admin":
             try:
                 u = create_admin(db, args.login, _password())
@@ -100,6 +116,27 @@ def main(argv: list[str] | None = None) -> int:
             print(
                 f"Копия в порядке: версия {m['version']}, миграция {m['migration']}, {m['created_at']}"
             )
+            return 0
+        if args.cmd == "web-fw-migrate":
+            from pathlib import Path
+
+            from nodus import web_ports
+
+            web_ports.migrate_firewall(db, Path(args.backup))
+            env_dir = Path(os.environ.get("NODUS_ENV_FILE", "/etc/nodus/nodus.env")).parent
+            (env_dir / "web-ports.ready").touch(mode=0o600)
+            return 0
+        if args.cmd == "provision-sync":
+            from pathlib import Path
+
+            from nodus import web_ports
+
+            env_file = Path(os.environ.get("NODUS_ENV_FILE", "/etc/nodus/nodus.env"))
+            ready = env_file.parent / "web-ports.ready"
+            if not ready.exists():
+                web_ports.migrate_firewall(db, env_file.parent / "web-ports-backup")
+                ready.touch(mode=0o600)
+            web_ports.materialize_provisioning(db, env_file.parent / "provision.env")
             return 0
         if args.cmd in ("tls-sync", "tls-enable"):
             from nodus import tls_service

@@ -185,6 +185,8 @@ def _ext_steps(db: Session, e: Extension, depth: int, seen: set[int], conditiona
         steps = _forward_steps(db, e, rules["always"], depth, seen)
         if steps:
             return steps
+    if "no_answer" in rules and rules["no_answer"].timeout_seconds:
+        own["timeout"] = rules["no_answer"].timeout_seconds
     steps = [own]
     if conditional:
         for cond in fwd.ORDER:

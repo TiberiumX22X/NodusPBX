@@ -5,6 +5,7 @@
       <div class="muted sub">Голосовое сообщение на выбранные телефоны</div>
     </div>
   </header>
+  <SectionSettings section="page" title="Оповещение" />
   <div v-if="error" role="alert" class="alert">{{ error }}</div>
 
   <section class="card step">
@@ -38,7 +39,7 @@
     <h2>3. Способ доставки</h2>
     <label class="radio"><input title="Один поток на все телефоны, настроенные на групповой адрес" v-model="mode" type="radio" value="multicast" :disabled="!aud?.multicast" />
       <span><b>Групповая рассылка (multicast)</b><br /><span class="muted">Один поток на всех телефонов сразу, за секунды и без нагрузки на каналы.
-        {{ aud?.multicast ? "" : "Адрес не задан: Настройки → Оповещение." }}</span></span></label>
+        {{ aud?.multicast ? "" : "Адрес не задан: Работа → Оповещение → Настройки." }}</span></span></label>
     <label class="radio"><input title="Каждый телефон вызывается отдельно в пределах пула оповещения" v-model="mode" type="radio" value="sip" />
       <span><b>Вызовы пачками (SIP)</b><br /><span class="muted">Вызов каждого телефона в пределах пула оповещения. Для телефонов без multicast.</span></span></label>
   </section>
@@ -70,6 +71,7 @@
 </template>
 
 <script setup lang="ts">
+import SectionSettings from "../components/SectionSettings.vue";
 import { whenFull as when } from "../format";
 import { onMounted, onUnmounted, ref } from "vue";
 import { api, type PageJobRow, type PagingAudience, type SoundRow } from "../api";

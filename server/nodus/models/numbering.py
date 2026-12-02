@@ -141,6 +141,7 @@ class DialRule(IdMixin, AuditFieldsMixin, Base):
 
     __tablename__ = "dial_rules"
     __table_args__ = (
+        CheckConstraint("match_type IN ('prefix', 'exact')", name="match_type"),
         CheckConstraint(
             "(direction_id IS NOT NULL AND pattern IS NULL AND profile_id IS NOT NULL)"
             " OR (direction_id IS NULL AND pattern IS NOT NULL)",
@@ -170,3 +171,4 @@ class DialRule(IdMixin, AuditFieldsMixin, Base):
     )
     pattern: Mapped[str | None] = mapped_column(String(32))
     allow: Mapped[bool] = mapped_column(Boolean)
+    match_type: Mapped[str] = mapped_column(String(8), default="prefix", server_default="prefix")

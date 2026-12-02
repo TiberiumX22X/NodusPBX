@@ -54,7 +54,7 @@ read -r -a XARGS <<< "${NODUS_HELPER_UPDATE_ARGS:-}"   # дополнитель�
 mkdir -p "$STDIR"; chmod 755 "$STDIR"
 
 # ---- запрос: только проверенные поля ---------------------------------------------------------
-read -r ACTION FP STAMP RKEY KSTA WIPE TLSON SVC AVER ASRC ASHA AWAIT PCMD < <(python3 - "$REQ" <<'P'
+read -r ACTION FP STAMP RKEY KSTA WIPE TLSON SVC AVER ASRC ASHA AWAIT PCMD VPARAM < <(python3 - "$REQ" <<'P'
 import json, re, sys
 try:
     d = json.load(open(sys.argv[1]))
@@ -63,13 +63,15 @@ except Exception:
 def pick(key, rx):
     v = str(d.get(key, ""))
     return v if re.fullmatch(rx, v) else ""
-action = pick("action", r"apply-network|update|rollback|restore|list|ha-create|ha-join|ha-start|ha-switchover|ha-follow|ha-rejoin|archive-mount|archive-unmount|tls-apply|service-restart|reboot|os-network|os-system|os-confirm|os-revert|fw-apply|fw-confirm|fw-revert|fw-disable|cores-on|cores-off|ast-build|ast-drop|ast-switch|ast-confirm|ast-revert|ast-prepare|peer-ast") or ("apply-network" if "fp" in d and "action" not in d else "")
+action = pick("action", r"apply-network|update|rollback|restore|list|ha-create|ha-join|ha-start|ha-switchover|ha-follow|ha-rejoin|archive-mount|archive-unmount|tls-apply|service-restart|reboot|os-network|os-system|os-confirm|os-revert|vip-save|vip-activate|vip-deactivate|vip-confirm|vip-revert|fw-apply|fw-confirm|fw-revert|fw-disable|cores-on|cores-off|ast-build|ast-drop|ast-switch|ast-confirm|ast-revert|ast-prepare|peer-ast") or ("apply-network" if "fp" in d and "action" not in d else "")
+vip = json.dumps(d.get("vip"), ensure_ascii=True).encode().hex()
+vip = vip if isinstance(d.get("vip"), dict) and len(vip) <= 4096 else "-"
 print(action or "-", pick("fp", r"[0-9a-f]{16}") or "-", pick("stamp", r"[0-9]{8}-[0-9]{6}") or "-",
       "1" if d.get("restore_key") is True else "0", "1" if d.get("keep_station") is True else "0", "1" if d.get("wipe") is True else "0",
       "on" if d.get("enable") is True else "off", pick("unit", r"nodus|nodus-agi|asterisk|postgresql|keepalived") or "-",
       pick("ver", r"22\.[0-9]{1,3}\.[0-9]{1,3}|legacy") or "-", pick("src", r"download|upload") or "-",
       pick("sha", r"[0-9a-f]{64}") or "-", pick("wait", r"[0-9]{3,4}") or "300",
-      pick("pcmd", r"(build|prepare|drop)_22\.[0-9]{1,3}\.[0-9]{1,3}|confirm|revert|follow") or "-")
+      pick("pcmd", r"(build|prepare|drop)_22\.[0-9]{1,3}\.[0-9]{1,3}|confirm|revert|follow") or "-", vip)
 P
 )
 rm -f "$REQ"   # символьная ссылка вместо файла просто удаляется
@@ -155,6 +157,12 @@ os_apply() {  # модуль root-настроек ОС (в проверках �
   ( cd "$PREFIX/app/server" 2>/dev/null || cd "$PREFIX/app"; PYTHONPATH="$PWD" "$PY" -m nodus.os_apply "$@" )
 }
 
+vip_cmd() {
+  export NODUS_OS_STATE="$STDIR" NODUS_HA_CONF="$ETC/ha.conf"
+  if [ -n "${NODUS_HELPER_VIP:-}" ]; then "$NODUS_HELPER_VIP" "$@"; return; fi
+  ( cd "$PREFIX/app/server" 2>/dev/null || cd "$PREFIX/app"; PYTHONPATH="$PWD" "$PY" -m nodus.vip_apply "$@" )
+}
+
 fw_cmd() {  # модуль сетевой защиты от root (в проверках — заглушка NODUS_HELPER_FW)
   export NODUS_ENV_FILE="$ETC/nodus.env" NODUS_FW_DIR="$ETC"
   if [ -n "${NODUS_HELPER_FW:-}" ]; then "$NODUS_HELPER_FW" "$@"; return; fi
@@ -209,6 +217,8 @@ W=$(mktemp -d /var/tmp/nodus-job.XXXXXX)
 state running "Выполняется"
 case "$ACTION" in
   apply-network)
+    run_logged systemctl restart nodus-provision.service
+    [ "$RC" -eq 0 ] || finish failed "Не удалось перезапустить HTTP-автонастройку:"
     AEC=${NODUS_AST_ETC:-/etc/asterisk}
     ast_sum() { cat "$AEC"/*.conf "$AEC"/keys/* /etc/odbc.ini 2>/dev/null | sha256sum; }
     BEFORE=$(ast_sum)
@@ -287,6 +297,8 @@ case "$ACTION" in
     asterisk_tls() { [ -x "$PREFIX/app/deploy/asterisk-setup.sh" ] && command -v asterisk >/dev/null 2>&1 \
       && run_logged bash "$PREFIX/app/deploy/asterisk-setup.sh" --env "$ETC/nodus.env" && run_logged systemctl restart asterisk.service; }
     run_logged systemctl restart nodus.service
+    RPORT=$(sed -n 's/^NODUS_PORT=\([0-9][0-9]*\)$/\1/p' "$ETC/tls/uvicorn.env" | head -n1)
+    NPORT=${RPORT:-$NPORT}
     if [ "$TLSON" = on ]; then URLS="https://127.0.0.1:$NPORT/api/health"; else URLS="http://127.0.0.1:$NPORT/api/health"; fi
     OK=0
     for _ in $(seq 1 "${NODUS_HELPER_TLS_WAIT:-20}"); do
@@ -312,6 +324,23 @@ case "$ACTION" in
 
   os-confirm|os-revert)
     OUT=$(os_apply "${ACTION#os-}" 2>&1); RC=$?
+    echo "$OUT" >> "$LOG"
+    if [ "$RC" -eq 0 ]; then finish ok "$(echo "$OUT" | tail -n 1)"; else finish failed "$(echo "$OUT" | tail -n 1)"; fi ;;
+
+  vip-save|vip-activate|vip-deactivate)
+    [ "$VPARAM" != "-" ] || finish failed "Не найдены параметры общего IP"
+    "$PY" - "$VPARAM" "$W/vip.json" <<'P'
+import sys
+from pathlib import Path
+Path(sys.argv[2]).write_bytes(bytes.fromhex(sys.argv[1]))
+P
+    [ "$?" -eq 0 ] || finish failed "Не удалось прочитать параметры общего IP"
+    OUT=$(vip_cmd "${ACTION#vip-}" "$W/vip.json" 2>&1); RC=$?
+    echo "$OUT" >> "$LOG"
+    if [ "$RC" -eq 0 ]; then finish ok "$(echo "$OUT" | tail -n 1)"; else finish failed "$(echo "$OUT" | tail -n 1)"; fi ;;
+
+  vip-confirm|vip-revert)
+    OUT=$(vip_cmd "${ACTION#vip-}" 2>&1); RC=$?
     echo "$OUT" >> "$LOG"
     if [ "$RC" -eq 0 ]; then finish ok "$(echo "$OUT" | tail -n 1)"; else finish failed "$(echo "$OUT" | tail -n 1)"; fi ;;
 
@@ -418,6 +447,8 @@ except Exception: pass' "$STDIR/asterisk-switch.json")
     finish ok "Хранилище отключено" ;;
 
   ha-create|ha-join)
+    OUT=$(vip_cmd ha-check 2>&1); RC=$?
+    [ "$RC" -eq 0 ] || finish failed "$OUT"
     stage_copy ha.json "$W/ha.json" || finish failed "Не найдены параметры пары"
     # параметры проверяются заново, из файла берутся только допустимые значения
     "$PY" -m nodus.ha_params "$W/ha.json" "$W/init.args" "$W/env.new" 2>>"$LOG" || finish failed "Параметры пары не приняты:"

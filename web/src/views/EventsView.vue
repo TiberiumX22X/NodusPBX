@@ -5,6 +5,7 @@
       <div class="muted sub">Предупреждения станции в одном месте: узлы, копии, линии, антифрод, блокировки входа</div>
     </div>
   </header>
+  <SectionSettings section="events" title="Контроль и уведомления" />
   <div v-if="error" role="alert" class="alert">{{ error }}</div>
   <div v-if="notice" role="status" class="ok-note">{{ notice }}</div>
 
@@ -38,7 +39,7 @@
             <td>{{ e.count }}</td>
             <td class="nowrap">
               <button :title="`Отметить, что вы видели событие: оно перестанет считаться новым и не будет рассылаться`" v-if="!e.acknowledged && !e.resolved" class="mini" :aria-label="`Подтвердить: ${e.title}`" @click="act(e.id, 'ack')">Подтвердить</button>
-              <button :title="`Закрыть событие вручную; если причина не исчезла, оно может появиться снова`" v-if="!e.resolved" class="mini" :aria-label="`Закрыть: ${e.title}`" @click="act(e.id, 'resolve')">Закрыть</button>
+              <button :title="`Закрыть событие; повторные проверки той же проблемы не покажут его снова до восстановления`" v-if="!e.resolved" class="mini" :aria-label="`Закрыть: ${e.title}`" @click="act(e.id, 'resolve')">Закрыть</button>
               <span v-if="e.resolved" class="muted small">закрыто</span>
             </td>
           </tr>
@@ -46,7 +47,7 @@
         </tbody>
       </table>
     </section>
-    <p class="muted small">Событие закрывается само, когда причина пропала (линия снова отвечает, копия сделана). «Подтвердить» — отметить, что вы его видели: оно перестаёт считаться новым и не рассылается.</p>
+    <p class="muted small">Событие закрывается само, когда причина пропала (линия снова отвечает, копия сделана). «Закрыть» — скрыть текущую проблему до восстановления; если после восстановления она возникнет заново, появится новое событие. Отдельные новые происшествия показываются независимо от закрытых. «Подтвердить» — отметить, что вы его видели: оно перестаёт считаться новым и не рассылается.</p>
   </template>
 
   <template v-else-if="tab === 'channels'">
@@ -116,6 +117,7 @@
 </template>
 
 <script setup lang="ts">
+import SectionSettings from "../components/SectionSettings.vue";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { api, type ChannelItem, type EventList } from "../api";
 import { can } from "../session";

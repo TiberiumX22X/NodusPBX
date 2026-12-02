@@ -2,6 +2,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from nodus import events_service
 from nodus import health_service as hs
 from nodus import transcribe_service as ts
 from nodus.models import Event
@@ -564,6 +565,58 @@ def test_phone_offline_only_after_it_was_seen(migrated_engine, fake_clock):
     set_online(migrated_engine, ["3001"], int(fake_clock.now.timestamp()))
     run_phones(migrated_engine)
     assert events(migrated_engine, "phone_offline")[0].resolved_at is not None
+
+
+def test_closed_offline_phone_stays_hidden_until_registration_returns(migrated_engine, fake_clock):
+    hs._reg_hist.clear()
+    ts = int(fake_clock.now.timestamp())
+    phones_setup(migrated_engine, ["3001"], ["3001"], ts)
+    run_phones(migrated_engine)
+    set_online(migrated_engine, [], ts)
+    fake_clock.advance(9 * 3600)
+    run_phones(migrated_engine)
+    (ev,) = events(migrated_engine, "phone_offline")
+    with Session(migrated_engine) as db:
+        events_service.close(db, db.get(Event, ev.id))
+        db.commit()
+    fake_clock.advance(3600)
+    run_phones(migrated_engine)
+    (repeat,) = events(migrated_engine, "phone_offline")
+    assert repeat.id == ev.id and repeat.resolved_at is not None and repeat.suppressed
+    assert "10 ч" in repeat.title
+    set_online(migrated_engine, ["3001"], int(fake_clock.now.timestamp()))
+    run_phones(migrated_engine)
+    assert not events(migrated_engine, "phone_offline")[0].suppressed
+    set_online(migrated_engine, [], int(fake_clock.now.timestamp()))
+    fake_clock.advance(9 * 3600)
+    run_phones(migrated_engine)
+    rows = events(migrated_engine, "phone_offline")
+    assert len(rows) == 2 and rows[-1].resolved_at is None
+
+
+def test_closed_mass_drop_recovers_after_monitor_history_reset(migrated_engine, fake_clock):
+    hs._reg_hist.clear()
+    numbers = [f"40{i:02d}" for i in range(10)]
+    ts = int(fake_clock.now.timestamp())
+    phones_setup(migrated_engine, numbers, numbers, ts)
+    run_phones(migrated_engine)
+    set_online(migrated_engine, numbers[:3], ts)
+    run_phones(migrated_engine)
+    (ev,) = events(migrated_engine, "phones_mass_drop")
+    with Session(migrated_engine) as db:
+        events_service.close(db, db.get(Event, ev.id))
+        db.commit()
+    hs._reg_hist.clear()  # restarting the monitor must preserve condition tracking
+    run_phones(migrated_engine)
+    (repeat,) = events(migrated_engine, "phones_mass_drop")
+    assert repeat.id == ev.id and repeat.suppressed
+    set_online(migrated_engine, numbers, ts)
+    run_phones(migrated_engine)
+    assert not events(migrated_engine, "phones_mass_drop")[0].suppressed
+    set_online(migrated_engine, numbers[:3], ts)
+    run_phones(migrated_engine)
+    rows = events(migrated_engine, "phones_mass_drop")
+    assert len(rows) == 2 and rows[-1].resolved_at is None
 
 
 def test_phone_checks_can_be_switched_off(migrated_engine, fake_clock):

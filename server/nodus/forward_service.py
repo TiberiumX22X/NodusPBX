@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
+from types import SimpleNamespace
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -36,10 +37,34 @@ def today(db: Session) -> date:
     return clock.utcnow().astimezone(tz).date()
 
 
-def status(rule: CallForward, day: date) -> str:
+def effective(db: Session, rule):
+    """Временное замещение накладывается на исходное правило без фоновой записи."""
+    data = rule.temporary
+    if not data:
+        return rule
+    now = clock.utcnow().astimezone(station_tz(db)).replace(tzinfo=None)
+    start = datetime.fromisoformat(data["starts_at"]) if data.get("starts_at") else None
+    end = datetime.fromisoformat(data["ends_at"])
+    if (start is None or now >= start) and now < end:
+        values = {col.name: getattr(rule, col.name) for col in rule.__table__.columns}
+        values.update(data)
+        for name in ("starts_on", "ends_on"):
+            values[name] = date.fromisoformat(values[name]) if values.get(name) else None
+        for name in ("starts_at", "ends_at"):
+            values[name] = datetime.fromisoformat(values[name]) if values.get(name) else None
+        return SimpleNamespace(**values)
+    return rule
+
+
+def status(rule: CallForward, day: date, now: datetime | None = None) -> str:
     """off — выключена, scheduled — ещё не началась, ended — закончилась, active — действует."""
     if not rule.enabled:
         return "off"
+    if now is not None:
+        if rule.starts_at and now < rule.starts_at:
+            return "scheduled"
+        if rule.ends_at and now >= rule.ends_at:
+            return "ended"
     if rule.starts_on and day < rule.starts_on:
         return "scheduled"
     if rule.ends_on and day > rule.ends_on:
@@ -51,7 +76,9 @@ def active_rules(db: Session, extension_id: int) -> dict[str, CallForward]:
     """Действующие сегодня правила добавочного по условию."""
     day = today(db)
     rules = db.scalars(select(CallForward).where(CallForward.extension_id == extension_id))
-    return {r.condition: r for r in rules if status(r, day) == "active"}
+    now = clock.utcnow().astimezone(station_tz(db)).replace(tzinfo=None)
+    effective_rules = [effective(db, r) for r in rules]
+    return {r.condition: r for r in effective_rules if status(r, day, now) == "active"}
 
 
 def target_text(db: Session, rule: CallForward) -> dict[str, Any]:

@@ -26,7 +26,8 @@ from nodus.settings_store import get_setting
 
 MODES = ("all", "nets", "closed")
 SERVICE_TITLES = {
-    "portal": "Портал и API (в том числе настройка телефонов по HTTP)",
+    "portal": "Портал, API и диспетчер",
+    "provisioning": "HTTP-автонастройка телефонов",
     "ssh": "SSH (вход на сервер)",
     "sip": "SIP (регистрация телефонов и линий)",
     "rtp": "RTP (голос)",
@@ -117,7 +118,8 @@ def catalog(db: Session) -> dict[str, list[tuple[str, str]]]:
     if _int(db, "sip.tls_port", 5061) > 0:
         sip.append(("tcp", str(_int(db, "sip.tls_port", 5061))))
     return {
-        "portal": [("tcp", str(portal_port()))],
+        "portal": [("tcp", str(_int(db, "portal.port", portal_port())))],
+        "provisioning": [("tcp", str(_int(db, "provisioning.http_port", 8000)))],
         "ssh": [("tcp", str(_int(db, "firewall.ssh_port", 22)))],
         "sip": sip,
         "rtp": [

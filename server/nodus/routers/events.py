@@ -99,8 +99,7 @@ def ack(event_id: int, ctx: Ctx = Depends(view)) -> dict[str, Any]:
 @router.post("/{event_id}/resolve")
 def close(event_id: int, ctx: Ctx = Depends(view)) -> dict[str, Any]:
     e = _event_or_404(ctx, event_id)
-    if e.resolved_at is None:
-        e.resolved_at = clock.utcnow()
+    events_service.close(ctx.db, e)
     write_audit(ctx.db, "event_resolved", user_id=ctx.user.id, object_type="event",
                 object_id=e.id, ip=ctx.ip)  # fmt: skip
     ctx.db.commit()

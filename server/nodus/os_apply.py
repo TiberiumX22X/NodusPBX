@@ -348,6 +348,11 @@ def address_in_use(iface: str, addr: str) -> bool:
 
 
 def apply_network(raw: dict[str, Any]) -> str:
+    from nodus import vip_apply
+
+    vip_state = vip_apply.read_state()
+    if vip_state.get("active") or (vip_state.get("change") or {}).get("state") == "pending":
+        raise OsError("Сначала выключите общий IP и подтвердите изменение")
     st = read_state()
     if st and st.get("state") == "pending":
         raise OsError("Предыдущее изменение сети ещё не подтверждено")

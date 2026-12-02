@@ -240,6 +240,12 @@ def set_enabled(db: Session, enabled: bool) -> bool:
         raise TlsError("Сначала создайте или загрузите сертификат")
     old = bool(r.https_enabled)
     r.https_enabled = enabled
+    if enabled:
+        from nodus.models import Setting
+
+        cookie = db.scalar(select(Setting).where(Setting.key == "auth.cookie_secure"))
+        if cookie is not None:
+            cookie.value = True
     return old
 
 
@@ -250,10 +256,13 @@ def materialize(db: Session, directory: Path | None = None) -> bool:
     r = row(db)
     d.mkdir(parents=True, exist_ok=True)
     cert, key, envf = d / "cert.pem", d / "key.pem", d / "uvicorn.env"
+    from nodus.web_ports import portal_port
+
+    port_env = f"NODUS_PORT={portal_port(db)}\n"
     if not (r.cert_pem and r.key_enc):
         for f in (cert, key):
             f.unlink(missing_ok=True)
-        _write(envf, "NODUS_SSL_ARGS=\n", 0o644)
+        _write(envf, port_env + "NODUS_SSL_ARGS=\n", 0o644)
         return False
     _write(cert, r.cert_pem + (r.chain_pem or ""), 0o644)
     _write(key, security.decrypt(r.key_enc), 0o640)
@@ -264,7 +273,7 @@ def materialize(db: Session, directory: Path | None = None) -> bool:
     except (KeyError, PermissionError, ImportError):
         pass
     args = f"--ssl-keyfile {key} --ssl-certfile {cert}" if r.https_enabled else ""
-    _write(envf, f"NODUS_SSL_ARGS={args}\n", 0o644)
+    _write(envf, port_env + f"NODUS_SSL_ARGS={args}\n", 0o644)
     return True
 
 
@@ -291,11 +300,13 @@ def check_expiry(db: Session) -> None:
         events_service.emit(
             db, "tls", "tls_expiring", "Срок действия сертификата станции истёк",
             level="error", details=det,
+            recovery_managed=True,
         )  # fmt: skip
     elif left < WARN_DAYS:
         events_service.emit(
             db, "tls", "tls_expiring", f"Сертификат станции истекает через {left} дн.",
             level="warning", details=det,
+            recovery_managed=True,
         )  # fmt: skip
     else:
         events_service.resolve(db, "tls_expiring")

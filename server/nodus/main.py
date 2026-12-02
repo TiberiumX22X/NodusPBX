@@ -45,6 +45,7 @@ from nodus.routers import (
     netscan,
     nodes,
     numbering,
+    numbering_workspace,
     onec,
     os_settings,
     paging,
@@ -52,6 +53,7 @@ from nodus.routers import (
     phones,
     queue_reports,
     queues,
+    readiness,
     rec_policy,
     reports,
     resources,
@@ -132,12 +134,13 @@ app.include_router(forwarding.router)
 app.include_router(phones.router)
 app.include_router(phone_workspace.router)
 app.include_router(search.router)
-app.include_router(phones.prov_router)
 app.include_router(directory.router)
 app.include_router(routing.router)
 app.include_router(antifraud.router)
 app.include_router(callflow.router)
 app.include_router(conference.router)
+app.include_router(numbering_workspace.router)
+app.include_router(readiness.router)
 app.include_router(queues.router)
 app.include_router(paging.router)
 app.include_router(alerts.router)
@@ -199,7 +202,7 @@ def mount_web(application: FastAPI, web: Path | None) -> None:
 
     @application.get("/{path:path}", include_in_schema=False)
     def spa(path: str) -> FileResponse:
-        if path.startswith("api/") or path in ("docs", "redoc", "openapi.json"):
+        if path.startswith(("api/", "prov/")) or path in ("prov", "docs", "redoc", "openapi.json"):
             from fastapi import HTTPException
 
             raise HTTPException(404)

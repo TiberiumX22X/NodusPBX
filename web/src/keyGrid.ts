@@ -5,17 +5,27 @@ export interface KeyItem { position: number; number: string; label: string | nul
 export interface Zone { id: string; title: string; from: number; to: number; module: number }
 
 export const PER_MODULE = 40;
+export interface KeyLayout { phone_page_size?: number; module_page_size?: number; module_pages?: number; max_modules?: number }
+export const moduleCapacity = (l: KeyLayout = {}) => (l.module_page_size ?? 40) * (l.module_pages ?? 1);
 
 export const emptySlot = (): Slot => ({ number: "", label: "", mode: "blf" });
 export const isEmpty = (s: Slot) => !s.number.trim();
 
 /** Зоны: клавиши на самом аппарате, затем панели расширения (EXT) по 40. */
-export function zonesOf(own: number, modules: number): Zone[] {
+export function zonesOf(own: number, modules: number, layout: KeyLayout = {}): Zone[] {
   if (own <= 0) return [];
-  const out: Zone[] = [{ id: "phone", title: `На аппарате (клавиши 1–${own})`, from: 1, to: own, module: 0 }];
+  const out: Zone[] = [];
+  const phoneSize = layout.phone_page_size || own;
+  for (let p = 0; p * phoneSize < own; p++) {
+    out.push({ id: p ? `phone${p + 1}` : "phone", title: phoneSize === own ? `На аппарате (клавиши 1–${own})` : `Аппарат · страница ${p + 1}`, from: p * phoneSize + 1, to: Math.min(own, (p + 1) * phoneSize), module: 0 });
+  }
+  const pages = layout.module_pages ?? 1;
+  const size = layout.module_page_size ?? 40;
   for (let m = 1; m <= modules; m++) {
-    const from = own + (m - 1) * PER_MODULE + 1;
-    out.push({ id: `ext${m}`, title: `Панель расширения EXT ${m} (клавиши ${from}–${from + PER_MODULE - 1})`, from, to: from + PER_MODULE - 1, module: m });
+    for (let p = 0; p < pages; p++) {
+      const from = own + (m - 1) * moduleCapacity(layout) + p * size + 1;
+      out.push({ id: pages === 1 ? `ext${m}` : `ext${m}page${p + 1}`, title: `Панель расширения EXT ${m}${pages > 1 ? ` · страница ${p + 1}` : ""} (клавиши ${from}–${from + size - 1})`, from, to: from + size - 1, module: m });
+    }
   }
   return out;
 }

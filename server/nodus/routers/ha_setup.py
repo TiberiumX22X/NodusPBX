@@ -24,6 +24,7 @@ from nodus.audit import write_audit
 from nodus.deps import Ctx, require_permission
 from nodus.ha import CONF_PATH, HaConfig, HaError
 from nodus.ha_params import init_args
+from nodus.routers.os_settings import _vip_blocked
 from nodus.routers.system import _guard, _ready, _receive
 from nodus.settings_store import get_setting
 
@@ -146,6 +147,8 @@ def _pair_live() -> bool:
 
 @router.post("/create", status_code=202)
 def create(body: CreateIn, ctx: Ctx = Depends(manage)) -> dict[str, Any]:
+    if _vip_blocked():
+        raise HTTPException(409, "Сначала выключите одиночный общий IP и подтвердите изменение")
     if load_conf() is not None and _pair_live():
         raise HTTPException(409, "Пара на этом узле уже работает")
     d = body.model_dump() | {"priority": MAIN_PRIORITY, "auth_pass": secrets.token_hex(4)}
@@ -196,6 +199,8 @@ async def upload_package(request: Request, ctx: Ctx = Depends(manage)) -> dict[s
 
 @router.post("/join", status_code=202)
 def join(body: JoinIn, ctx: Ctx = Depends(manage)) -> dict[str, Any]:
+    if _vip_blocked():
+        raise HTTPException(409, "Сначала выключите одиночный общий IP и подтвердите изменение")
     if load_conf() is not None and _pair_live():
         raise HTTPException(409, "Пара на этом узле уже работает")
     f = _ready() / "join.pkg"
